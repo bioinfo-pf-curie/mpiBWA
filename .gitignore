@@ -9,7 +9,6 @@ depcomp
 .deps
 install-sh
 .local.el
-Makefile
 Makefile.in
 missing
 mpimpibwa-mpibwaidx-*.tar.gz

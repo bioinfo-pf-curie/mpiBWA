@@ -269,7 +269,7 @@ int readParsing (char *sam_buff, readInfo *read, bwaidx_t *indix) {
 		read->score=0;
 	      	v = read->qual;
         	    		
-    		    for (j = 0; j < strlen(read->qual); j++) 
+    		    for (j = 0; read->qual[j] != '\0'; j++) 
         	        if (( v[j] -33 )>= MD_MIN_QUALITY) read->score += (v[j] - 33);
     		
                 free(tokenCar);
@@ -598,7 +598,7 @@ int sam_write(readInfo *read, char **final_buffer, bwaidx_t *indix){
 
 
 
-int fixmate( int rank, bseq1_t *seqs_1, bseq1_t *seqs_2, int *reads_1, int *reads_2, bwaidx_t *indix ){
+int fixmate( bseq1_t *seqs_1, bseq1_t *seqs_2, int *reads_1, int *reads_2, bwaidx_t *indix ){
 		/*  First part of the algorithme */
 
 		/* number of ref chr : indix.bns->n_seqs
@@ -617,21 +617,17 @@ int fixmate( int rank, bseq1_t *seqs_1, bseq1_t *seqs_2, int *reads_1, int *read
         seqs_fxmt1[0]=0;
         seqs_fxmt2[0]=0;
 
-	int d = 0;
 	char *m = seqs_1->sam;
 	int read_num_1 = 0;
-	while (d < strlen(seqs_1->sam)) {
+	while (*m) {
 		if (*m++ == '\n') read_num_1++;
-		d++;
 	}
 		
-	d = 0;
 	m = seqs_2->sam;
         int read_num_2 = 0;
 
-	while ( d < strlen(seqs_2->sam)  ) {
+	while (*m) {
 		if (*m++ == '\n') read_num_2++;
-		d++;
 	}
 	*reads_1 = read_num_1;
 	*reads_2 = read_num_2;	

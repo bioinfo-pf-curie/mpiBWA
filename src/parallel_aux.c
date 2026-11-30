@@ -114,7 +114,7 @@ char *pop_queue(struct queue_root* queue){
 }
 
 
-void init_goff(size_t *goff, MPI_File mpi_filed, size_t fsize,int numproc,int rank){
+void init_goff(size_t *goff, MPI_File mpi_filed, size_t fsize,int numproc){
 
 
 	char * current_line = NULL;
@@ -153,9 +153,6 @@ void *find_reads_number_mt(void *thread_arg){
     	char   *file_to_read            = my_data->file_r1_mt;
     	size_t *p_local_num_reads       = my_data->local_num_reads_mt;
     	size_t *p_total_num_reads       = my_data->total_num_reads_mt;
-    	int    proc_num                 = my_data->proc_num_mt;
-    	int    rank_num                 = my_data->rank_num_mt;
-    	int    thread_num               = my_data->thread_num_mt;
 
     	MPI_File  mpi_fd;
     	MPI_Status status;
@@ -164,13 +161,10 @@ void *find_reads_number_mt(void *thread_arg){
     	int res;
     	res = MPI_File_open(MPI_COMM_SELF, file_to_read, MPI_MODE_RDONLY, MPI_INFO_NULL, &mpi_fd);
     	assert(res==MPI_SUCCESS);
-	char *b, *r, *t, *e, *p, *q;
-    	size_t total_computed = 0;
+	char *b, *r, *e, *p;
     	size_t offset_end_buff;
-    	size_t pos_in_vect = 0;
     	size_t lines = 0;
     	size_t total_parsing = 0;
-    	size_t g=0;
 
     	
     	//preallocation
@@ -183,7 +177,6 @@ void *find_reads_number_mt(void *thread_arg){
     	size_t read_buffer_sz = 0;
     	if ( siz2read < DEFAULT_INBUF_SIZE ) read_buffer_sz = siz2read;
     	else read_buffer_sz = DEFAULT_INBUF_SIZE;
- 	double bef,aft;	
 	
 	while (1){
 
@@ -210,14 +203,11 @@ void *find_reads_number_mt(void *thread_arg){
         	else
             		offset_end_buff = (r - b);
 
-        	t = buffer_r ;
         	e = buffer_r + offset_end_buff;
         	lines = 0;
         	p = buffer_r;
-        	q = buffer_r;
-        	total_computed = 0;
 
-        	while (p <  e) { q = _read_token_ret(p);  lines++; q = p; }
+        	while (p < e) { (void)_read_token_ret(p); lines++; }
 
         	*p_local_num_reads =  (lines/4);
         	*p_total_num_reads += *p_local_num_reads;
@@ -265,6 +255,7 @@ void find_process_starting_offset_mt(size_t *goff, size_t size, char* file_to_re
 	int res; //used to assert success of MPI communications
 	MPI_File mpi_fd = NULL; // file descriptor used to open and read from the right file
 	MPI_Status status;
+	int bytes_read;
 	res = MPI_File_open(MPI_COMM_WORLD, file_to_read,  MPI_MODE_RDONLY , MPI_INFO_NULL, &mpi_fd); //open the wanted file
 	assert(res==MPI_SUCCESS);
 	
@@ -289,8 +280,11 @@ void find_process_starting_offset_mt(size_t *goff, size_t size, char* file_to_re
 
       		res = MPI_File_read_at(mpi_fd,  (MPI_Offset)goff[first_index + k], buffer_r0, tmp_sz, MPI_CHAR, &status);
     		assert(res == MPI_SUCCESS);
+		res = MPI_Get_count(&status, MPI_CHAR, &bytes_read);
+		assert(res == MPI_SUCCESS);
 		p = buffer_r0;
-    		e = buffer_r0 + tmp_sz;
+		q = buffer_r0;
+    		e = buffer_r0 + bytes_read;
 
 		/*
 		while (p++ != e){if (*p == '\n' && *(p+1) == '+' && *(p+2) == '\n') {p++; break;}}
@@ -305,17 +299,25 @@ void find_process_starting_offset_mt(size_t *goff, size_t size, char* file_to_re
         	k++;
 		*/
 		while (p < e) {
-                        if (*p != '@') { p++; continue; }
-                        if (p != buffer_r0 && *(p-1) != '\n') { p++; continue; }
-                        q = p + 1;
-                        while (q < e && *q != '\n') q++; q++;
-                        while (q < e && *q != '\n') q++; q++;
-                if (q < e && *q == '+') break;
-                p++;
+			if (*p != '@') { p++; continue; }
+			if (p != buffer_r0 && *(p-1) != '\n') { p++; continue; }
+			q = p + 1;
+			while (q < e && *q != '\n') q++;
+			if (q == e) break;
+			q++;
+			while (q < e && *q != '\n') q++;
+			if (q == e) break;
+			q++;
+			if (q < e && *q == '+') break;
+			p++;
+		}
 
-                }
-
-                assert(*p == '@');
+		if (p == e || q == e) {
+			fprintf(stderr, "Could not find a FASTQ record boundary within %ld bytes at offset %zu in %s\n",
+				(long)tmp_sz, goff[first_index + k], file_to_read);
+			MPI_Abort(MPI_COMM_WORLD, 1);
+			return;
+		}
                 //we update begining offsets with the found value
                 goff[first_index + k] += p - buffer_r0;
                 memset( buffer_r0, 0, tmp_sz * sizeof(char));
@@ -342,9 +344,6 @@ void *find_reads_size_and_offsets_mt(void *thread_arg){
     	size_t *local_read_offsets      = my_data->local_read_offsets;
     	int    *local_read_size         = my_data->local_read_size;
     	size_t *local_read_bytes        = my_data->local_read_bytes;
-    	int    proc_num                 = my_data->proc_num_mt;
-    	int    rank_num                 = my_data->rank_num_mt;
-    	int    thread_num               = my_data->thread_num_mt;
 
     	MPI_File  mpi_fd;
     	MPI_Status status;
@@ -357,23 +356,11 @@ void *find_reads_size_and_offsets_mt(void *thread_arg){
 
 
     	//char *buffer_r;
-    	char *b, *r, *t, *e, *p, *q, *start_read_p, *end_read_p;
-    	size_t total_computed = 0;
+    	char *b, *r, *e, *p, *q, *start_read_p, *end_read_p;
     	size_t offset_end_buff;
-    	size_t start_read_offset = 0;
-    	size_t end_read_offset = 0;
     	size_t pos_in_vect =  my_data->previous_read_num;
-    	size_t lines = 0;
     	size_t total_parsing = 0;
     	size_t g=0;
-    	size_t start_read=0;
-
-    	MPI_Datatype arraytype;
-    	MPI_Datatype arraytype0;
-    	MPI_Datatype arraytype_r1;
-    	MPI_Datatype arraytype_r2;
-
-    	double bef,aft;
     	//preallocation
     	char *buffer_r = malloc(DEFAULT_INBUF_SIZE + 1);
     	assert( buffer_r != NULL );
@@ -418,10 +405,8 @@ void *find_reads_size_and_offsets_mt(void *thread_arg){
 
         	p =  buffer_r;
         	q =  buffer_r;
-        	t = buffer_r;
         	e = buffer_r + offset_end_buff;
         	int size=0;
-        	start_read_offset = 0;
         	g = offset_in_file;
 
 		while (p < e){
@@ -686,8 +671,7 @@ void find_reads_size_and_offsets(size_t offset_in_file,
 								size_t *p_total_num_reads,
 								size_t **local_read_offsets,
 								int **local_read_size,
-								size_t **local_read_bytes,
-								int proc_num, int rank_num){
+								size_t **local_read_bytes){
 	
 	///MPI related resources
 	MPI_File  mpi_fd; //file handle for the given file
@@ -874,8 +858,6 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 				int proc_num,
 				size_t local_num_reads,
 				size_t local_num_reads_2,
-				size_t grand_total_num_reads,
-				size_t grand_total_num_reads_2,
 				off_t maxsiz,
 				size_t *chunk_count){
 	
@@ -967,7 +949,7 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 		//we send the size of the vector for the recieving part
 		MPI_Recv(&nb_reads_to_recv,
 				1,
-				MPI_LONG_LONG_INT,
+				MPI_INT,
 				rank_num - 1,
 				6,
 				MPI_COMM_WORLD,
@@ -1079,7 +1061,7 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 			bytes_in_chunk_2 += *(local_read_bytes_2 + y);
 			y++;read2++;
 
-			if ( counter_bases > maxsiz){
+			if (maxsiz < 0 || counter_bases > (size_t)maxsiz){
 
 				assert( read1 == read2 );
 
@@ -1119,6 +1101,7 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 		//once you're finished check that everything went smoothly and send the right nb ofreads to the next rank.
 		x=0; y=0;
 		size_t counter_tmp = 0;
+		size_t previous_offset = 0, previous_offset_2 = 0;
 		///here you find which file buffer of the rank 0 that holds the last reads
 
 		//we test if for the last rank the reads are equal
@@ -1161,13 +1144,9 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 
 		for (u1 = 0; u1 < local_read_min; u1++){
 
-			if (u1 >= 1){
-				assert(*(p_offset + x) != *(p_offset + x - 1));
-				assert(*(p_offset_2 + y) != *(p_offset_2 + y - 1));
-			}
 			// when we reached the number of reads recieved
 			// we switch of vector and pass to the local vector
-			if (counter_tmp == nb_reads_to_recv){
+			if (nb_reads_to_recv >= 0 && counter_tmp == (size_t)nb_reads_to_recv){
 
 				if ( reads_type_to_recv == 0){
 					p_offset	= local_read_offsets;
@@ -1183,8 +1162,12 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 				}
 			} //end condition switch
 
-
-
+			if (u1 >= 1) {
+				assert(p_offset[x] != previous_offset);
+				assert(p_offset_2[y] != previous_offset_2);
+			}
+			previous_offset = p_offset[x];
+			previous_offset_2 = p_offset_2[y];
 			//we for offsets multiple of maxsize
 			if (counter_bases == 0){
 				begin_offset 	= *(p_offset + x);
@@ -1200,7 +1183,7 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 			y++; read2++;
 			counter_tmp++;
 
-			if ( counter_bases > maxsiz){
+			if (maxsiz < 0 || counter_bases > (size_t)maxsiz){
 
 				assert( read1 == read2 );
 
@@ -1240,7 +1223,7 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 
 		// the total num reads in the file is : grand_total_num_reads
 		// grand total - sum from 0 to index in chunk -1 = num reads in that chunk
-		int i_chunks	 	= 0;
+		size_t i_chunks	 	= 0;
 		size_t sum_reads 	= 0;
 		size_t sum_reads_2	= 0;
 
@@ -1305,7 +1288,7 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 		// we send the size of the vector for the recieving part
 		MPI_Send(&nb_reads_to_send,
 				1,
-				MPI_LONG_LONG_INT,
+				MPI_INT,
 				rank_num + 1,
 				6,
 				MPI_COMM_WORLD);
@@ -1379,7 +1362,6 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 			int rank_num,
 			int proc_num,
 			size_t local_num_reads,
-			size_t grand_total_num_reads,
 			off_t maxsiz,
 			size_t *chunk_count){
 
@@ -1451,7 +1433,7 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 		//we send the size of the vector for the recieving part
 		MPI_Recv(&nb_reads_to_recv,
 				1,
-				MPI_LONG_LONG_INT,
+				MPI_INT,
 				rank_num - 1,
 				4,
 				MPI_COMM_WORLD,
@@ -1533,7 +1515,7 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 			bytes_in_chunk  += *(local_read_bytes + x);
 			x++;read1++;
 			
-			if ( counter_bases > maxsiz){
+			if (maxsiz < 0 || counter_bases > (size_t)maxsiz){
 
 				//the current chunk is full
 				//then we have the number of bases wanted
@@ -1564,6 +1546,7 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 		//once you're finished check that everything went smoothly and send the right nb ofreads to the next rank.
 		x=0; 
 		size_t counter_tmp = 0;
+		size_t previous_offset = 0;
 		///here you find which file buffer of the rank 0 that holds the last reads
 
 		local_read_min = local_num_reads + reads_recieved;
@@ -1581,19 +1564,18 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 		
 		for (u1 = 0; u1 < local_read_min; u1++){
 
-			if (u1 >= 1){
-				assert(*(p_offset + x) != *(p_offset + x - 1));
-			}
-			
 			// when we reached the number of reads recieved
 			// we switch of vector and pass to the local vector
-			if (counter_tmp == nb_reads_to_recv){
+			if (nb_reads_to_recv >= 0 && counter_tmp == (size_t)nb_reads_to_recv){
 
 					p_offset	= local_read_offsets;
 					p_sizes		= local_read_size;
 					p_bytes		= local_read_bytes;
 					x 			= 0; //only pos in forward buff are reset
 			} //end condition switch
+
+			if (u1 >= 1) assert(p_offset[x] != previous_offset);
+			previous_offset = p_offset[x];
 
 			//we for offsets multiple of maxsize
 			if (counter_bases == 0){
@@ -1606,7 +1588,7 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 
 			counter_tmp++;
 
-			if ( counter_bases > maxsiz){
+			if (maxsiz < 0 || counter_bases > (size_t)maxsiz){
 
 				//the current chunk is full
 				//then we have the number of bases wanted
@@ -1639,7 +1621,7 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 		
 		// the total num reads in the file is : grand_total_num_reads
 		// grand total - sum from 0 to index in chunk -1 = num reads in that chunk
-		int i_chunks	 	= 0;
+		size_t i_chunks	 	= 0;
 		size_t sum_reads 	= 0;
 		
 		for(i_chunks = 0; i_chunks < index_in_chunk; i_chunks++){
@@ -1687,7 +1669,7 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 		// we send the size of the vector for the recieving part
 		MPI_Send(&nb_reads_to_send,
 				1,
-				MPI_LONG_LONG_INT,
+				MPI_INT,
 				rank_num + 1,
 				4,
 				MPI_COMM_WORLD);
@@ -1817,12 +1799,17 @@ void map_indexes(char *file_map, int *count, bwaidx_t *indix, int *ignore_alt, M
 
 	//fill this window with the information from the file
 	m = size_map; a = addr_map; size_tot = 0;
-	while (rank_shr == 0) {
-		res = MPI_File_read(fh_map, a, INT_MAX/2, MPI_UINT8_T, &status);
+	while (rank_shr == 0 && m > 0) {
+		int read_size = m < INT_MAX/2 ? (int)m : INT_MAX/2;
+		res = MPI_File_read(fh_map, a, read_size, MPI_UINT8_T, &status);
 		assert(res == MPI_SUCCESS);
 		res = MPI_Get_count(&status, MPI_UINT8_T, count);
 		assert(res == MPI_SUCCESS);
-		if (*count == 0) break;
+		if (*count <= 0) {
+			fprintf(stderr, "Unexpected end of index file %s\n", file_map);
+			MPI_Abort(MPI_COMM_WORLD, 1);
+			return;
+		}
 		m -= *count; a += *count; size_tot += *count; }
 	assert(size_tot == 0 || size_tot == size_map);
 	res = MPI_Win_fence(0, *win_shr);
@@ -1843,7 +1830,7 @@ void map_indexes(char *file_map, int *count, bwaidx_t *indix, int *ignore_alt, M
 //			count of top level elements in the file
 //			header string
 //			rg = read group string
-void create_sam_header(char *file_out, bwaidx_t *indix, int *count, char *hdr_line, char *rg_line, char *pg_line, int rank_num)
+void create_sam_header(char *file_out, bwaidx_t *indix, int *count, char *hdr_line, char *rg_line, char *pg_line)
 {
 
 	//MPI resources
@@ -1918,13 +1905,13 @@ void create_sam_header(char *file_out, bwaidx_t *indix, int *count, char *hdr_li
 }
 
 void create_bam_header(char *file_out, bwaidx_t *indix, int *count, 
-	char *hdr_line, char *rg_line, char *pg_line, int rank_num, int compression_level){
+	char *hdr_line, char *rg_line, char *pg_line, int compression_level){
 
 			int s = 0;
 			int s1 = 0;
 			int len = 0;
 			struct stat stat_path;
-			char *buff[(indix)->bns->n_seqs + 2];
+			char *buff[(indix)->bns->n_seqs + 3];
 			MPI_Status status;
 			int res = 0;
 			for (s = 0; s < (indix)->bns->n_seqs; s++) 
@@ -1986,7 +1973,6 @@ void create_bam_header(char *file_out, bwaidx_t *indix, int *count,
 
 			block_length = fp_header->uncompressed_block_size;
 			bytes_written = 0;
-			compressed_header =  malloc(strlen(buff_header) * sizeof(uint8_t));
 
 			while (bytes_written < length) {
 				int copy_length = bgzf_min(block_length - fp_header->block_offset, length - bytes_written);
@@ -1999,6 +1985,10 @@ void create_bam_header(char *file_out, bwaidx_t *indix, int *count,
 				while (fp_header->block_offset > 0) {
 					int block_length;
 					block_length = deflate_block(fp_header, fp_header->block_offset);
+					assert(block_length > 0);
+					uint8_t *grown = realloc(compressed_header, compressed_size_header + (size_t)block_length);
+					assert(grown != NULL);
+					compressed_header = grown;
 					memcpy(compressed_header + compressed_size_header, fp_header->compressed_block, block_length);
 					compressed_size_header += block_length;
 					fp_header->block_address += block_length;
@@ -2022,6 +2012,10 @@ void create_bam_header(char *file_out, bwaidx_t *indix, int *count,
 			assert(*count == (int)compSize);
 			res = MPI_File_close(&fh_out_h);
 		    	assert(res == MPI_SUCCESS);
+			free(compressed_header);
+			free(fp_header->uncompressed_block);
+			free(fp_header->compressed_block);
+			free(fp_header);
 
 }
 
@@ -2053,7 +2047,7 @@ void create_bam_header_by_chr_file(char *file_out[], bwaidx_t *indix, int *count
 
                 int s1 = 0;
                 //struct stat stat_path;
-                char *buff[(indix)->bns->n_seqs + 2];
+                char *buff[(indix)->bns->n_seqs + 3];
                 MPI_Status status;
                         
                 for (s = 0; s < (indix)->bns->n_seqs; s++)
@@ -2117,7 +2111,6 @@ void create_bam_header_by_chr_file(char *file_out[], bwaidx_t *indix, int *count
 
                         block_length = fp_header->uncompressed_block_size;
                         bytes_written = 0;
-                        compressed_header =  malloc(strlen(buff_header) * sizeof(uint8_t));
 
                         while (bytes_written < length) {
                                 int copy_length = bgzf_min(block_length - fp_header->block_offset, length - bytes_written);
@@ -2130,6 +2123,10 @@ void create_bam_header_by_chr_file(char *file_out[], bwaidx_t *indix, int *count
                                 while (fp_header->block_offset > 0) {
                                         int block_length;
                                         block_length = deflate_block(fp_header, fp_header->block_offset);
+                                        assert(block_length > 0);
+                                        uint8_t *grown = realloc(compressed_header, compressed_size_header + (size_t)block_length);
+                                        assert(grown != NULL);
+                                        compressed_header = grown;
                                         memcpy(compressed_header + compressed_size_header, fp_header->compressed_block, block_length);
                                         compressed_size_header += block_length;
                                         fp_header->block_address += block_length;
@@ -2150,6 +2147,10 @@ void create_bam_header_by_chr_file(char *file_out[], bwaidx_t *indix, int *count
                         res = MPI_File_close(&fh_out_h);
                         assert(res == MPI_SUCCESS);
 		}
+                free(compressed_header);
+                free(fp_header->uncompressed_block);
+                free(fp_header->compressed_block);
+                free(fp_header);
 	}
 }
 
@@ -2167,10 +2168,9 @@ void *call_fixmate(void *threadarg){
         struct thread_data *my_data;
         my_data = (struct thread_data *) threadarg;
         //size_t total_sam_line = 0;
-        int n, m;
+        size_t n, m;
         //char currentLine[MAX_CHAR_SIZE];
         bwaidx_t *indix_tmp = my_data->indix_thr;
-        int rank_num = my_data->job_rank;
         bseq1_t *seqs =  my_data->seqs_thr;
         //int current_sam_line1 = 0;
         //int start = my_data->start_index_seqs;
@@ -2191,7 +2191,7 @@ void *call_fixmate(void *threadarg){
         do {
                 read_num_1=0;
                 read_num_2=0;
-		fixmate (rank_num, &(seqs[n]), &(seqs[m]), &read_num_1, &read_num_2, indix_tmp);
+		fixmate (&(seqs[n]), &(seqs[m]), &read_num_1, &read_num_2, indix_tmp);
 
                 tmp += read_num_1 + read_num_2;
                 n = n + incr;
@@ -2313,17 +2313,15 @@ void *compress_thread_by_chr(void *threadarg){
 	int res;
 	//double bef, aft;
 	int nbchr = indix->bns->n_seqs + incrmnt;
-	int start_index = (total_sam_line / total_thread) * my_data->thread_id;
-        int end_index = 0;
-        if (my_data->thread_id < my_data->total_thread)
-                end_index = (my_data->total_sam_line / my_data->total_thread) * (my_data->thread_id + 1) - 1;
-        else
-                end_index = my_data->total_sam_line;
+	size_t start_index = (total_sam_line / total_thread) * my_data->thread_id;
+        size_t end_index = my_data->thread_id == total_thread - 1
+                ? total_sam_line
+                : (total_sam_line / total_thread) * (my_data->thread_id + 1);
         int n = 0;
 	size_t *chr_buff_size = calloc( indix->bns->n_seqs + incrmnt, sizeof(size_t));
-	for (n = start_index; n < end_index; n++){
-		chr_buff_size[sam_buff_dest[n]] += line_size_to_cpy[n];  
-		if ( add_in_disc[n] ) chr_buff_size[nbchr -2] += line_size_to_cpy[n];
+	for (size_t line = start_index; line < end_index; line++){
+		chr_buff_size[sam_buff_dest[line]] += line_size_to_cpy[line];
+		if ( add_in_disc[line] ) chr_buff_size[nbchr -2] += line_size_to_cpy[line];
 	}
 	char *buffer_out_vec[indix->bns->n_seqs + incrmnt];
 	for (n = 0; n < (indix->bns->n_seqs + incrmnt); n++) {
@@ -2337,16 +2335,16 @@ void *compress_thread_by_chr(void *threadarg){
         size_t *actual_size = calloc(nbchr, sizeof(size_t));
         char *p_temp2;
         //int u = 0;
-        for (n = start_index; n < end_index; n++) {
+        for (size_t line = start_index; line < end_index; line++) {
 
-  		p_temp2 = buffer_out_vec[sam_buff_dest[n]] + actual_size[sam_buff_dest[n]];
-                memmove(p_temp2, start_addr[n], line_size_to_cpy[n]);
-                actual_size[sam_buff_dest[n]] += line_size_to_cpy[n];
-                if ( add_in_disc[n] ){
+  		p_temp2 = buffer_out_vec[sam_buff_dest[line]] + actual_size[sam_buff_dest[line]];
+                memmove(p_temp2, start_addr[line], line_size_to_cpy[line]);
+                actual_size[sam_buff_dest[line]] += line_size_to_cpy[line];
+                if ( add_in_disc[line] ){
 			
                       	p_temp2 = buffer_out_vec[nbchr - 2 ] + actual_size[nbchr - 2 ];
-                      	memmove(p_temp2, start_addr[n], line_size_to_cpy[n]);
-                      	actual_size[nbchr -2] += line_size_to_cpy[n];
+                      	memmove(p_temp2, start_addr[line], line_size_to_cpy[line]);
+                      	actual_size[nbchr -2] += line_size_to_cpy[line];
                 }
         }
 	free(actual_size);
@@ -2356,8 +2354,7 @@ void *compress_thread_by_chr(void *threadarg){
 		if (chr_buff_size[n]){
 
         		char *buffer_out = buffer_out_vec[n];
-        		uint8_t *compressed_buff = malloc(chr_buff_size[n] * sizeof(uint8_t));
-        		uint8_t *p2 = compressed_buff;
+        		uint8_t *compressed_buff = NULL;
         		size_t compressed_size =0;
         		BGZF *fp;
         		fp = calloc(1, sizeof(BGZF));
@@ -2399,8 +2396,11 @@ void *compress_thread_by_chr(void *threadarg){
                 		while (fp->block_offset > 0) {
                         		int block_length;
                         		block_length = deflate_block(fp, fp->block_offset);
-
-                        		memcpy(p2 + compressed_size, fp->compressed_block, block_length);
+                        		assert(block_length > 0);
+                        		uint8_t *grown = realloc(compressed_buff, compressed_size + (size_t)block_length);
+                        		assert(grown != NULL);
+                        		compressed_buff = grown;
+                        		memcpy(compressed_buff + compressed_size, fp->compressed_block, block_length);
                         		compressed_size += block_length;
                         		fp->block_address += block_length;
                 		}
@@ -2418,6 +2418,7 @@ void *compress_thread_by_chr(void *threadarg){
         		free(fp->compressed_block);
 			free(buffer_out_vec[n]);        	
         		kh_destroy(cache, fp->cache);
+			free(fp);
         		free(compressed_buff);
 		}
 	}
@@ -2447,16 +2448,14 @@ void *write_sam_thread_by_chr_single(void *threadarg){
         int res;
         //double bef, aft;
         int nbchr = indix->bns->n_seqs + incrmnt;
-        int start_index = (total_sam_line / total_thread) * my_data->thread_id;
-        int end_index = 0;
-        if (my_data->thread_id < my_data->total_thread)
-                end_index = (my_data->total_sam_line / my_data->total_thread) * (my_data->thread_id + 1) - 1;
-        else
-                end_index = my_data->total_sam_line;
+        size_t start_index = (total_sam_line / total_thread) * my_data->thread_id;
+        size_t end_index = my_data->thread_id == total_thread - 1
+                ? total_sam_line
+                : (total_sam_line / total_thread) * (my_data->thread_id + 1);
         int n = 0;
         size_t *chr_buff_size = calloc( indix->bns->n_seqs + incrmnt, sizeof(size_t));
-        for (n = start_index; n < end_index; n++){
-                chr_buff_size[sam_buff_dest[n]] += line_size_to_cpy[n];
+        for (size_t line = start_index; line < end_index; line++){
+                chr_buff_size[sam_buff_dest[line]] += line_size_to_cpy[line];
         }
         char *buffer_out_vec[indix->bns->n_seqs + incrmnt];
         for (n = 0; n < (indix->bns->n_seqs + incrmnt); n++) {
@@ -2470,11 +2469,11 @@ void *write_sam_thread_by_chr_single(void *threadarg){
         size_t *actual_size = calloc(nbchr, sizeof(size_t));
         char *p_temp2;
         //int u = 0;
-        for (n = start_index; n < end_index; n++) {
+        for (size_t line = start_index; line < end_index; line++) {
 
-                p_temp2 = buffer_out_vec[sam_buff_dest[n]] + actual_size[sam_buff_dest[n]];
-                memmove(p_temp2, start_addr[n], line_size_to_cpy[n]);
-                actual_size[sam_buff_dest[n]] += line_size_to_cpy[n];
+                p_temp2 = buffer_out_vec[sam_buff_dest[line]] + actual_size[sam_buff_dest[line]];
+                memmove(p_temp2, start_addr[line], line_size_to_cpy[line]);
+                actual_size[sam_buff_dest[line]] += line_size_to_cpy[line];
         }
         free(actual_size);
 
@@ -2489,6 +2488,7 @@ void *write_sam_thread_by_chr_single(void *threadarg){
                         chr_buff_size[n] = 0;
 		}
 	}
+	free(chr_buff_size);
 	return 0;
 }
 
@@ -2515,16 +2515,14 @@ void *compress_thread_by_chr_single(void *threadarg){
         int res;
         //double bef, aft;
         int nbchr = indix->bns->n_seqs + incrmnt;
-        int start_index = (total_sam_line / total_thread) * my_data->thread_id;
-        int end_index = 0;
-        if (my_data->thread_id < my_data->total_thread)
-                end_index = (my_data->total_sam_line / my_data->total_thread) * (my_data->thread_id + 1) - 1;
-        else
-                end_index = my_data->total_sam_line;
+        size_t start_index = (total_sam_line / total_thread) * my_data->thread_id;
+        size_t end_index = my_data->thread_id == total_thread - 1
+                ? total_sam_line
+                : (total_sam_line / total_thread) * (my_data->thread_id + 1);
         int n = 0;
         size_t *chr_buff_size = calloc( indix->bns->n_seqs + incrmnt, sizeof(size_t));
-        for (n = start_index; n < end_index; n++){
-                chr_buff_size[sam_buff_dest[n]] += line_size_to_cpy[n];
+        for (size_t line = start_index; line < end_index; line++){
+                chr_buff_size[sam_buff_dest[line]] += line_size_to_cpy[line];
         }
         char *buffer_out_vec[indix->bns->n_seqs + incrmnt];
         for (n = 0; n < (indix->bns->n_seqs + incrmnt); n++) {
@@ -2538,11 +2536,11 @@ void *compress_thread_by_chr_single(void *threadarg){
         size_t *actual_size = calloc(nbchr, sizeof(size_t));
         char *p_temp2;
         //int u = 0;
-        for (n = start_index; n < end_index; n++) {
+        for (size_t line = start_index; line < end_index; line++) {
 
-                p_temp2 = buffer_out_vec[sam_buff_dest[n]] + actual_size[sam_buff_dest[n]];
-                memmove(p_temp2, start_addr[n], line_size_to_cpy[n]);
-                actual_size[sam_buff_dest[n]] += line_size_to_cpy[n];
+                p_temp2 = buffer_out_vec[sam_buff_dest[line]] + actual_size[sam_buff_dest[line]];
+                memmove(p_temp2, start_addr[line], line_size_to_cpy[line]);
+                actual_size[sam_buff_dest[line]] += line_size_to_cpy[line];
         }
         free(actual_size);
 
@@ -2551,8 +2549,7 @@ void *compress_thread_by_chr_single(void *threadarg){
                 if (chr_buff_size[n]){
 
                         char *buffer_out = buffer_out_vec[n];
-                        uint8_t *compressed_buff = malloc(chr_buff_size[n] * sizeof(uint8_t));
-                        uint8_t *p2 = compressed_buff;
+                        uint8_t *compressed_buff = NULL;
                         size_t compressed_size =0;
                         BGZF *fp;
                         fp = calloc(1, sizeof(BGZF));
@@ -2592,10 +2589,13 @@ void *compress_thread_by_chr_single(void *threadarg){
                                 bytes_written += copy_length;
 
                                 while (fp->block_offset > 0) {
-					int block_length;
+                                        int block_length;
                                         block_length = deflate_block(fp, fp->block_offset);
-
-                                        memcpy(p2 + compressed_size, fp->compressed_block, block_length);
+                                        assert(block_length > 0);
+                                        uint8_t *grown = realloc(compressed_buff, compressed_size + (size_t)block_length);
+                                        assert(grown != NULL);
+                                        compressed_buff = grown;
+                                        memcpy(compressed_buff + compressed_size, fp->compressed_block, block_length);
                                         compressed_size += block_length;
                                         fp->block_address += block_length;
                                 }
@@ -2613,6 +2613,7 @@ void *compress_thread_by_chr_single(void *threadarg){
                         free(fp->compressed_block);
                         free(buffer_out_vec[n]);
                         kh_destroy(cache, fp->cache);
+			free(fp);
                         free(compressed_buff);
                 }
         }
@@ -2939,137 +2940,72 @@ void *compress_and_write_bgzf_thread(void *threadarg){
 }
 */        
 void *compress_and_write_bgzf_thread(void *threadarg){
+        struct thread_data_compress *my_data = (struct thread_data_compress *)threadarg;
+        size_t total = my_data->total_reads;
+        size_t threads = my_data->total_thread;
+        size_t start = (total / threads) * my_data->thread_id;
+        size_t end = my_data->thread_id == my_data->total_thread - 1
+                ? total : (total / threads) * (my_data->thread_id + 1);
+        BGZF fp = {0};
+        uint8_t *compressed = NULL;
+        size_t compressed_size = 0;
 
-        struct thread_data_compress *my_data;
-        my_data = (struct thread_data_compress *) threadarg;
-        int compression_level = my_data->comp_level;
-        //int rank_num = my_data->job_rank;
-        int res = 0;
-        int count = 0;
-        MPI_Status status;
-        bseq1_t *seqs =  my_data->seqs_thr;
-        MPI_File mpifh = my_data->fh_out;
-        int start_index = (my_data->total_reads / my_data->total_thread) * my_data->thread_id;
-        int end_index = 0;
-        if (my_data->thread_id < my_data->total_thread)
-                end_index = (my_data->total_reads / my_data->total_thread) * (my_data->thread_id + 1) - 1;
-        else
-                end_index = my_data->total_reads;
-        
-	int n = 0;
-        size_t localsize = 0;
-        for (n = start_index; n < end_index; n++) {
-            seqs[n].l_seq = strlen(seqs[n].sam);
-            localsize += seqs[n].l_seq;
-        }
-        assert(localsize <= INT_MAX);
-
-        char *buffer_out_final = malloc(localsize * sizeof(char));
-        char *p3 = buffer_out_final;
-
-	//size_t total_read = (end_index - start_index)+1;
-        //size_t number_read = 0;
-        int curr_read = start_index;
-        size_t block_sz=0;
-        //size_t total_comp_size = 0;
-        //int total_block = 0;        
-        int copy_length = 0;
-        const bgzf_byte_t *input;
-        size_t numread1 = 0;
-        char *buffer_out;
-        char *p;
-
-        BGZF *fp;
-        fp = calloc(1, sizeof(BGZF));
-        int block_length = MAX_BLOCK_SIZE;
-        int bytes_written;
-        fp->open_mode = 'w';
-        fp->uncompressed_block_size = MAX_BLOCK_SIZE;
-        fp->uncompressed_block = malloc(MAX_BLOCK_SIZE);
-        fp->compressed_block_size = MAX_BLOCK_SIZE;
-        fp->compressed_block = malloc(MAX_BLOCK_SIZE);
-        fp->cache_size = 0;
-        fp->cache = kh_init(cache);
-        fp->block_address = 0;
-        fp->block_offset = 0;
-        fp->block_length = 0;
-        fp->compress_level = compression_level < 0 ? Z_DEFAULT_COMPRESSION : compression_level;
-        if (fp->compress_level > 9) {
-              fp->compress_level = Z_DEFAULT_COMPRESSION;
+        fp.open_mode = 'w';
+        fp.uncompressed_block_size = MAX_BLOCK_SIZE;
+        fp.compressed_block_size = MAX_BLOCK_SIZE;
+        fp.uncompressed_block = malloc(MAX_BLOCK_SIZE);
+        fp.compressed_block = malloc(MAX_BLOCK_SIZE);
+        fp.compress_level = my_data->comp_level < 0 || my_data->comp_level > 9
+                ? Z_DEFAULT_COMPRESSION : my_data->comp_level;
+        if (!fp.uncompressed_block || !fp.compressed_block) {
+                fprintf(stderr, "Failed to allocate BGZF buffers\n");
+                MPI_Abort(MPI_COMM_WORLD, 1);
         }
 
-        size_t compressed_size =0;
+        for (size_t n = start; n <= end; n++) {
+                const char *input = n < end ? my_data->seqs_thr[n].sam : NULL;
+                size_t remaining = input ? strlen(input) : 0;
+                while (remaining > 0 || (n == end && fp.block_offset > 0)) {
+                        size_t available = MAX_BLOCK_SIZE - fp.block_offset;
+                        size_t copy_length = remaining < available ? remaining : available;
+                        if (copy_length) {
+                                memcpy((uint8_t *)fp.uncompressed_block + fp.block_offset, input, copy_length);
+                                fp.block_offset += copy_length;
+                                input += copy_length;
+                                remaining -= copy_length;
+                        }
+                        if (fp.block_offset == MAX_BLOCK_SIZE || (n == end && fp.block_offset > 0)) {
+                                int block_length = deflate_block(&fp, fp.block_offset);
+                                if (block_length <= 0 || compressed_size > (size_t)INT_MAX - (size_t)block_length) {
+                                        fprintf(stderr, "Failed to compress BGZF data or output exceeds MPI count limit\n");
+                                        MPI_Abort(MPI_COMM_WORLD, 1);
+                                }
+                                uint8_t *grown = realloc(compressed, compressed_size + (size_t)block_length);
+                                if (!grown) {
+                                        fprintf(stderr, "Failed to allocate compressed BGZF buffer\n");
+                                        MPI_Abort(MPI_COMM_WORLD, 1);
+                                }
+                                compressed = grown;
+                                memcpy(compressed + compressed_size, fp.compressed_block, block_length);
+                                compressed_size += block_length;
+                        }
+                }
+        }
 
-        while ( curr_read < end_index){
-
-            block_sz = 0;
-            size_t curr_start = curr_read;
-	    block_sz += seqs[curr_read].l_seq;
-            while (1){
-                if (curr_read == end_index) break;
-                curr_read++;
-                numread1++;
-                block_sz += seqs[curr_read].l_seq;
-                if (block_sz > MAX_BLOCK_SIZE) break;
-                
-            }
-                   
-            if ( block_sz > MAX_BLOCK_SIZE) block_sz -=seqs[curr_read].l_seq;
-            else {curr_read++;numread1++;} 
-        
-            buffer_out = malloc((block_sz + 1)*sizeof(char));
-            assert(buffer_out != NULL);
-            buffer_out[block_sz] = 0;
-            p = buffer_out;
-            
-            for (n = curr_start; n < curr_read; n++) {
-                 memmove(p, seqs[n].sam, seqs[n].l_seq * sizeof(char));
-                 p += seqs[n].l_seq;
-            }
-             
-            copy_length = block_sz;
-            fp->cache_size = 0;
-            fp->block_address = 0;
-            fp->block_offset = 0;
-            fp->block_length = 0;
-            fp->compress_level = compression_level < 0 ? Z_DEFAULT_COMPRESSION : compression_level;
-            if (fp->compress_level > 9) {
-                fp->compress_level = Z_DEFAULT_COMPRESSION;
-            }
-            
-            input = (void *)buffer_out;
-                       
-            block_length = fp->uncompressed_block_size;
-            bytes_written = 0;
-
-            bgzf_byte_t *buffer = fp->uncompressed_block;
-            memcpy(buffer + fp->block_offset, input, copy_length);
-
-            fp->block_offset += copy_length;
-            input += copy_length;
-            bytes_written += copy_length;
-            block_length = deflate_block(fp, fp->block_offset);
-
-            memcpy(p3 + compressed_size, fp->compressed_block, block_length);
-            compressed_size += block_length;
-            fp->block_address += block_length;
-                         
-            free(buffer_out);
-	}
-
- 	size_t compSize = compressed_size;
-        res = MPI_File_write_shared(mpifh, buffer_out_final, compSize, MPI_BYTE, &status);
-        assert(res == MPI_SUCCESS);
-        res = MPI_Get_count(&status, MPI_BYTE, &count);
-        assert(res == MPI_SUCCESS);
-        assert(count == (int)compSize);
-        
-        free(fp->uncompressed_block);
-        free(fp->compressed_block);
-        my_data->thr_comp_sz = compSize;
-        kh_destroy(cache, fp->cache);
-        free(buffer_out_final);
-        return 0;    
+        if (compressed_size) {
+                MPI_Status status;
+                int count;
+                int res = MPI_File_write_shared(my_data->fh_out, compressed, (int)compressed_size, MPI_BYTE, &status);
+                assert(res == MPI_SUCCESS);
+                res = MPI_Get_count(&status, MPI_BYTE, &count);
+                assert(res == MPI_SUCCESS);
+                assert(count == (int)compressed_size);
+        }
+        my_data->thr_comp_sz = compressed_size;
+        free(fp.uncompressed_block);
+        free(fp.compressed_block);
+        free(compressed);
+        return 0;
 }
 
 void *compress_and_write_bam_thread(void *threadarg){
@@ -3359,4 +3295,3 @@ void copy_local_read_info_mt(void *thread_arg){
     memmove(p2, *local_read_bytes, *p_total_num_reads * sizeof(size_t));
 }
 */
-
