@@ -280,9 +280,20 @@ int main(int argc, char *argv[]) {
 		return 1; }
 	else {
 		//create pg_line for create_sam_header
-		asprintf(&pg_line, "@PG\tID:bwa\tPN:bwa\tVN:%s\tCL:%s", VERSION, argv[0]);
+		if (asprintf(&pg_line, "@PG\tID:bwa\tPN:bwa\tVN:%s\tCL:%s", VERSION, argv[0]) < 0) {
+			perror("asprintf");
+			exit(EXIT_FAILURE);
+		}
 		int i=0;
-		for (i = 1; i < argc; ++i) asprintf(&pg_line, "%s %s", pg_line, argv[i]);
+		for (i = 1; i < argc; ++i) {
+			char *previous = pg_line;
+			int result = asprintf(&pg_line, "%s %s", previous, argv[i]);
+			free(previous);
+			if (result < 0) {
+				perror("asprintf");
+				exit(EXIT_FAILURE);
+			}
+		}
 	}
 
 	/* initialize the BWA-MEM parameters to the default values */
@@ -901,6 +912,8 @@ int main(int argc, char *argv[]) {
                 pthread_attr_destroy(&attr2);
                 free(td_1);
                 free(td_2);
+		free(local_num_reads_t);
+		free(total_num_reads_t);
 
 		MPI_Barrier(MPI_COMM_WORLD);
 		aft = MPI_Wtime();
@@ -1661,6 +1674,8 @@ int main(int argc, char *argv[]) {
                 pthread_attr_destroy(&attr2);
                 free(td_1);
                 free(td_2);
+		free(local_num_reads_t);
+		free(total_num_reads_t);
 		
 		aft = MPI_Wtime();
 		fprintf(stderr, "%s: rank %d num reads parsed: %zu ::: time spend reading and parsing entire buffer 1 = (%.02f) \n", __func__, rank_num, total_num_reads, aft - bef);
@@ -1775,6 +1790,8 @@ int main(int argc, char *argv[]) {
                 }
 		pthread_attr_destroy(&attr3);
                 pthread_attr_destroy(&attr4);
+		free(local_num_reads2_t);
+		free(total_num_reads2_t);
                 free(td_3);
 		free(td_4);
 
@@ -2699,6 +2716,8 @@ int main(int argc, char *argv[]) {
                 pthread_attr_destroy(&attr2);
                 free(td_1);
                 free(td_2);
+		free(local_num_reads_t);
+		free(total_num_reads_t);
 		
 		aft = MPI_Wtime();
 		fprintf(stderr, "%s: rank %d num reads parsed: %zu ::: time spend reading and parsing entire buffer = (%.02f) \n", __func__, rank_num, total_num_reads, aft - bef);
@@ -3313,6 +3332,7 @@ int main(int argc, char *argv[]) {
 	if (reads_in_chunk != NULL) free(reads_in_chunk);
 	*/
 	if (opt != NULL) free(opt);
+	free(td1);
 
 	if (file_r2 != NULL) {
 		res = MPI_File_close(&fh_r2);

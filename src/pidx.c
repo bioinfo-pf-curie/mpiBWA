@@ -21,6 +21,7 @@ The fact that you are presently reading this means that you have had knowledge o
 #include <libgen.h>
 #include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 #include "bwa.h"
@@ -63,4 +64,7 @@ int main(int argc, char **argv) {
 	assert(tot == (ssize_t)idx->l_mem);
 	assert(close(fd) != -1);
 
+	/* bwa_idx2mem places the index structures inside this single buffer. */
+	free(idx->mem);
+	free(idx);
 	return 0; }

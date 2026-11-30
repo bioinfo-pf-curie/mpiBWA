@@ -176,9 +176,20 @@ int main(int argc, char *argv[]) {
 		return 1; }
 	else {
 		 //create pg_line for create_sam_header
-		 asprintf(&pg_line, "@PG\tID:bwa\tPN:bwa\tVN:%s\tCL:%s", VERSION, argv[0]);
+		 if (asprintf(&pg_line, "@PG\tID:bwa\tPN:bwa\tVN:%s\tCL:%s", VERSION, argv[0]) < 0) {
+			perror("asprintf");
+			exit(EXIT_FAILURE);
+		 }
 		 int i = 0;
-		 for (i = 1; i < argc; ++i) asprintf(&pg_line, "%s %s", pg_line, argv[i]);
+		 for (i = 1; i < argc; ++i) {
+			char *previous = pg_line;
+			int result = asprintf(&pg_line, "%s %s", previous, argv[i]);
+			free(previous);
+			if (result < 0) {
+				perror("asprintf");
+				exit(EXIT_FAILURE);
+			}
+		 }
 	}
 
 	/* initialize the BWA-MEM parameters to the default values */
@@ -816,6 +827,8 @@ int main(int argc, char *argv[]) {
                 pthread_attr_destroy(&attr2);
                 free(td_1);
                 free(td_2);
+		free(local_num_reads_t);
+		free(total_num_reads_t);
 
 		aft = MPI_Wtime();
 		if ( rank_num == 0 )
@@ -1165,12 +1178,6 @@ int main(int argc, char *argv[]) {
 
                         assert(strlen(buffer_r2) == size_chunk);
                         assert(*buffer_r2 == '@');
-
-			if (u1 < total_chunks){
-                                MPI_File_seek(fh_r1, (MPI_Offset)all_begin_offset_chunk[u1 + proc_num], MPI_SEEK_CUR ) ;
-                                MPI_File_seek(fh_r2, (MPI_Offset)all_begin_offset_chunk[u1 + proc_num], MPI_SEEK_CUR ) ;
-                        }
-		
 
 			aft = MPI_Wtime();
 			fprintf(stderr, "%s: read sequences (%.02f)\n", __func__, aft - bef);
@@ -1609,6 +1616,8 @@ int main(int argc, char *argv[]) {
                 	res = MPI_File_close(&fh_out[n]);
                 	assert(res == MPI_SUCCESS);
         	}
+		free(fh_out);
+		free(chr_buff_size);
 
 	} //end if (file_r2 != NULL && stat_r1.st_size == stat_r2.st_size)
 	
@@ -1772,6 +1781,8 @@ int main(int argc, char *argv[]) {
                 pthread_attr_destroy(&attr2);
                 free(td_1);
                 free(td_2);
+		free(local_num_reads_t);
+		free(total_num_reads_t);
 
 		aft = MPI_Wtime();
                 fprintf(stderr, "%s: rank %d num reads parsed: %zu ::: time spend reading and parsing entire buffer 1 = (%.02f) \n", __func__, rank_num, total_num_reads, aft - bef);
@@ -1877,6 +1888,8 @@ int main(int argc, char *argv[]) {
                 pthread_attr_destroy(&attr4);
                 free(td_3);
                 free(td_4);
+		free(local_num_reads2_t);
+		free(total_num_reads2_t);
 
                 aft = MPI_Wtime();
                 fprintf(stderr, "%s: rank %d num reads parsed: %zu ::: time spend reading and parsing entire buffer 2 = (%.02f) \n", __func__, rank_num, total_num_reads_2, aft - bef);
@@ -2392,11 +2405,6 @@ int main(int argc, char *argv[]) {
                         assert(strlen(buffer_r2) == size_chunk_2);
                         assert(*buffer_r2 == '@');
 
-                        if (u1 < total_chunks){
-                                MPI_File_seek(fh_r1, (MPI_Offset)all_begin_offset_chunk[u1 + proc_num], MPI_SEEK_CUR ) ;
-                                MPI_File_seek(fh_r2, (MPI_Offset)all_begin_offset_chunk[u1 + proc_num], MPI_SEEK_CUR ) ;
-                        }
-
 			///some stats
 			aft = MPI_Wtime();
 			fprintf(stderr, "%s: num_rank = %d :: read sequences (%.02f)\n", __func__, rank_num, aft - bef);
@@ -2858,6 +2866,8 @@ int main(int argc, char *argv[]) {
 			res = MPI_File_close(&fh_out[n]);
 			assert(res == MPI_SUCCESS);
 		}
+		free(fh_out);
+		free(chr_buff_size);
 	}// end else case files are trimmed
 
 	if (file_r1 != NULL && file_r2 == NULL){
@@ -2992,6 +3002,8 @@ int main(int argc, char *argv[]) {
                 pthread_attr_destroy(&attr2);
                 free(td_1);
                 free(td_2);
+		free(local_num_reads_t);
+		free(total_num_reads_t);
 
 		aft = MPI_Wtime();
 		fprintf(stderr, "%s: rank %d num reads parsed: %zu ::: time spend reading and parsing entire buffer = (%.02f) \n", __func__, rank_num, total_num_reads, aft - bef);
@@ -3628,6 +3640,8 @@ int main(int argc, char *argv[]) {
                		res = MPI_File_close(&fh_out[n]);
                 	assert(res == MPI_SUCCESS);
         	}
+		free(fh_out);
+		free(chr_buff_size);
 	}
 
 	/*

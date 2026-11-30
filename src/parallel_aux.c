@@ -949,7 +949,7 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 		//we send the size of the vector for the recieving part
 		MPI_Recv(&nb_reads_to_recv,
 				1,
-				MPI_LONG_LONG_INT,
+				MPI_INT,
 				rank_num - 1,
 				6,
 				MPI_COMM_WORLD,
@@ -1101,6 +1101,7 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 		//once you're finished check that everything went smoothly and send the right nb ofreads to the next rank.
 		x=0; y=0;
 		size_t counter_tmp = 0;
+		size_t previous_offset = 0, previous_offset_2 = 0;
 		///here you find which file buffer of the rank 0 that holds the last reads
 
 		//we test if for the last rank the reads are equal
@@ -1143,10 +1144,6 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 
 		for (u1 = 0; u1 < local_read_min; u1++){
 
-			if (u1 >= 1){
-				assert(*(p_offset + x) != *(p_offset + x - 1));
-				assert(*(p_offset_2 + y) != *(p_offset_2 + y - 1));
-			}
 			// when we reached the number of reads recieved
 			// we switch of vector and pass to the local vector
 			if (nb_reads_to_recv >= 0 && counter_tmp == (size_t)nb_reads_to_recv){
@@ -1165,8 +1162,12 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 				}
 			} //end condition switch
 
-
-
+			if (u1 >= 1) {
+				assert(p_offset[x] != previous_offset);
+				assert(p_offset_2[y] != previous_offset_2);
+			}
+			previous_offset = p_offset[x];
+			previous_offset_2 = p_offset_2[y];
 			//we for offsets multiple of maxsize
 			if (counter_bases == 0){
 				begin_offset 	= *(p_offset + x);
@@ -1287,7 +1288,7 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 		// we send the size of the vector for the recieving part
 		MPI_Send(&nb_reads_to_send,
 				1,
-				MPI_LONG_LONG_INT,
+				MPI_INT,
 				rank_num + 1,
 				6,
 				MPI_COMM_WORLD);
@@ -1432,7 +1433,7 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 		//we send the size of the vector for the recieving part
 		MPI_Recv(&nb_reads_to_recv,
 				1,
-				MPI_LONG_LONG_INT,
+				MPI_INT,
 				rank_num - 1,
 				4,
 				MPI_COMM_WORLD,
@@ -1545,6 +1546,7 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 		//once you're finished check that everything went smoothly and send the right nb ofreads to the next rank.
 		x=0; 
 		size_t counter_tmp = 0;
+		size_t previous_offset = 0;
 		///here you find which file buffer of the rank 0 that holds the last reads
 
 		local_read_min = local_num_reads + reads_recieved;
@@ -1562,10 +1564,6 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 		
 		for (u1 = 0; u1 < local_read_min; u1++){
 
-			if (u1 >= 1){
-				assert(*(p_offset + x) != *(p_offset + x - 1));
-			}
-			
 			// when we reached the number of reads recieved
 			// we switch of vector and pass to the local vector
 			if (nb_reads_to_recv >= 0 && counter_tmp == (size_t)nb_reads_to_recv){
@@ -1575,6 +1573,9 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 					p_bytes		= local_read_bytes;
 					x 			= 0; //only pos in forward buff are reset
 			} //end condition switch
+
+			if (u1 >= 1) assert(p_offset[x] != previous_offset);
+			previous_offset = p_offset[x];
 
 			//we for offsets multiple of maxsize
 			if (counter_bases == 0){
@@ -1668,7 +1669,7 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 		// we send the size of the vector for the recieving part
 		MPI_Send(&nb_reads_to_send,
 				1,
-				MPI_LONG_LONG_INT,
+				MPI_INT,
 				rank_num + 1,
 				4,
 				MPI_COMM_WORLD);
@@ -1798,12 +1799,17 @@ void map_indexes(char *file_map, int *count, bwaidx_t *indix, int *ignore_alt, M
 
 	//fill this window with the information from the file
 	m = size_map; a = addr_map; size_tot = 0;
-	while (rank_shr == 0) {
-		res = MPI_File_read(fh_map, a, INT_MAX/2, MPI_UINT8_T, &status);
+	while (rank_shr == 0 && m > 0) {
+		int read_size = m < INT_MAX/2 ? (int)m : INT_MAX/2;
+		res = MPI_File_read(fh_map, a, read_size, MPI_UINT8_T, &status);
 		assert(res == MPI_SUCCESS);
 		res = MPI_Get_count(&status, MPI_UINT8_T, count);
 		assert(res == MPI_SUCCESS);
-		if (*count == 0) break;
+		if (*count <= 0) {
+			fprintf(stderr, "Unexpected end of index file %s\n", file_map);
+			MPI_Abort(MPI_COMM_WORLD, 1);
+			return;
+		}
 		m -= *count; a += *count; size_tot += *count; }
 	assert(size_tot == 0 || size_tot == size_map);
 	res = MPI_Win_fence(0, *win_shr);
@@ -2412,6 +2418,7 @@ void *compress_thread_by_chr(void *threadarg){
         		free(fp->compressed_block);
 			free(buffer_out_vec[n]);        	
         		kh_destroy(cache, fp->cache);
+			free(fp);
         		free(compressed_buff);
 		}
 	}
@@ -2481,6 +2488,7 @@ void *write_sam_thread_by_chr_single(void *threadarg){
                         chr_buff_size[n] = 0;
 		}
 	}
+	free(chr_buff_size);
 	return 0;
 }
 
@@ -2605,6 +2613,7 @@ void *compress_thread_by_chr_single(void *threadarg){
                         free(fp->compressed_block);
                         free(buffer_out_vec[n]);
                         kh_destroy(cache, fp->cache);
+			free(fp);
                         free(compressed_buff);
                 }
         }
