@@ -87,7 +87,7 @@ mem_alnreg_v mem_align1(const mem_opt_t *opt, const bwt_t *bwt, const bntseq_t *
 	return ar;
 }
 
-static inline int get_pri_idx(double XA_drop_ratio, const mem_alnreg_t *a, int i)
+static inline int get_pri_idx(double XA_drop_ratio, const mem_alnreg_t *a, size_t i)
 {
 	int k = a[i].secondary_all;
 	if (k >= 0 && a[i].score >= a[k].score * XA_drop_ratio) return k;
@@ -97,7 +97,8 @@ static inline int get_pri_idx(double XA_drop_ratio, const mem_alnreg_t *a, int i
 // Okay, returning strings is bad, but this has happened a lot elsewhere. If I have time, I need serious code cleanup.
 char **mem_gen_alt(const mem_opt_t *opt, const bntseq_t *bns, const uint8_t *pac, const mem_alnreg_v *a, int l_query, const char *query) // ONLY work after mem_mark_primary_se()
 {
-	int i, k, r, *cnt, tot;
+	size_t i;
+	int k, r, *cnt, tot;
 	kstring_t *aln = 0, str = {0,0,0};
 	char **XA = 0, *has_alt;
 
@@ -135,8 +136,8 @@ char **mem_gen_alt(const mem_opt_t *opt, const bntseq_t *bns, const uint8_t *pac
 		kputsn(str.s, str.l, &aln[r]);
 	}
 	XA = calloc(a->n, sizeof(char*));
-	for (k = 0; k < a->n; ++k)
-		XA[k] = aln[k].s;
+	for (i = 0; i < a->n; ++i)
+		XA[i] = aln[i].s;
 
 end_gen_alt:
 	free(has_alt); free(cnt); free(aln); free(str.s);

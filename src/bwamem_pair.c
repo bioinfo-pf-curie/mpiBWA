@@ -31,7 +31,7 @@ static inline int mem_infer_dir(int64_t l_pac, int64_t b1, int64_t b2, int64_t *
 
 static int cal_sub(const mem_opt_t *opt, mem_alnreg_v *r)
 {
-	int j;
+	size_t j;
 	for (j = 1; j < r->n; ++j) { // choose unique alignment
 		int b_max = r->a[j].qb > r->a[0].qb? r->a[j].qb : r->a[0].qb;
 		int e_min = r->a[j].qe < r->a[0].qe? r->a[j].qe : r->a[0].qe;
@@ -45,7 +45,8 @@ static int cal_sub(const mem_opt_t *opt, mem_alnreg_v *r)
 
 void mem_pestat(const mem_opt_t *opt, int64_t l_pac, int n, const mem_alnreg_v *regs, mem_pestat_t pes[4])
 {
-	int i, d, max;
+	int i, d;
+	size_t max;
 	uint64_v isize[4];
 	memset(pes, 0, 4 * sizeof(mem_pestat_t));
 	memset(isize, 0, sizeof(kvec_t(int)) * 4);
@@ -82,13 +83,15 @@ void mem_pestat(const mem_opt_t *opt, int64_t l_pac, int n, const mem_alnreg_v *
 		r->high = (int)(p75 + OUTLIER_BOUND * (p75 - p25) + .499);
 		fprintf(stderr, "[M::%s] (25, 50, 75) percentile: (%d, %d, %d)\n", __func__, p25, p50, p75);
 		fprintf(stderr, "[M::%s] low and high boundaries for computing mean and std.dev: (%d, %d)\n", __func__, r->low, r->high);
-		for (i = x = 0, r->avg = 0; i < q->n; ++i)
-			if (q->a[i] >= r->low && q->a[i] <= r->high)
-				r->avg += q->a[i], ++x;
+		x = 0; r->avg = 0;
+		for (size_t idx = 0; idx < q->n; ++idx)
+			if (r->high >= 0 && q->a[idx] >= (uint64_t)r->low && q->a[idx] <= (uint64_t)r->high)
+				r->avg += q->a[idx], ++x;
 		r->avg /= x;
-		for (i = 0, r->std = 0; i < q->n; ++i)
-			if (q->a[i] >= r->low && q->a[i] <= r->high)
-				r->std += (q->a[i] - r->avg) * (q->a[i] - r->avg);
+		r->std = 0;
+		for (size_t idx = 0; idx < q->n; ++idx)
+			if (r->high >= 0 && q->a[idx] >= (uint64_t)r->low && q->a[idx] <= (uint64_t)r->high)
+				r->std += (q->a[idx] - r->avg) * (q->a[idx] - r->avg);
 		r->std = sqrt(r->std / x);
 		fprintf(stderr, "[M::%s] mean and std.dev: (%.2f, %.2f)\n", __func__, r->avg, r->std);
 		r->low  = (int)(p25 - MAPPING_BOUND * (p75 - p25) + .499);
@@ -115,9 +118,9 @@ int mem_matesw(const mem_opt_t *opt, const bntseq_t *bns, const uint8_t *pac, co
 	int i, r, skip[4], n = 0, rid;
 	for (r = 0; r < 4; ++r)
 		skip[r] = pes[r].failed? 1 : 0;
-	for (i = 0; i < ma->n; ++i) { // check which orinentation has been found
+	for (size_t idx = 0; idx < ma->n; ++idx) { // check which orinentation has been found
 		int64_t dist;
-		r = mem_infer_dir(l_pac, a->rb, ma->a[i].rb, &dist);
+		r = mem_infer_dir(l_pac, a->rb, ma->a[idx].rb, &dist);
 		if (dist >= pes[r].low && dist <= pes[r].high)
 			skip[r] = 1;
 	}
@@ -147,7 +150,7 @@ int mem_matesw(const mem_opt_t *opt, const bntseq_t *bns, const uint8_t *pac, co
 		if (a->rid == rid && re - rb >= opt->min_seed_len) { // no funny things happening
 			kswr_t aln;
 			mem_alnreg_t b;
-			int tmp, xtra = KSW_XSUBO | KSW_XSTART | (l_ms * opt->a < 250? KSW_XBYTE : 0) | (opt->min_seed_len * opt->a);
+				int xtra = KSW_XSUBO | KSW_XSTART | (l_ms * opt->a < 250? KSW_XBYTE : 0) | (opt->min_seed_len * opt->a);
 			aln = ksw_align2(l_ms, seq, re - rb, ref, 5, opt->mat, opt->o_del, opt->e_del, opt->o_ins, opt->e_ins, xtra, 0);
 			memset(&b, 0, sizeof(mem_alnreg_t));
 			if (aln.score >= opt->min_seed_len && aln.qb >= 0) { // something goes wrong if aln.qb < 0
@@ -164,11 +167,12 @@ int mem_matesw(const mem_opt_t *opt, const bntseq_t *bns, const uint8_t *pac, co
 //				printf("*** %d, [%lld,%lld], %d:%d, (%lld,%lld), (%lld,%lld) == (%lld,%lld)\n", aln.score, rb, re, is_rev, is_larger, a->rb, a->re, ma->a[0].rb, ma->a[0].re, b.rb, b.re);
 				kv_push(mem_alnreg_t, *ma, b); // make room for a new element
 				// move b s.t. ma is sorted
-				for (i = 0; i < ma->n - 1; ++i) // find the insertion point
-					if (ma->a[i].score < b.score) break;
-				tmp = i;
-				for (i = ma->n - 1; i > tmp; --i) ma->a[i] = ma->a[i-1];
-				ma->a[i] = b;
+				size_t idx, insertion;
+				for (idx = 0; idx < ma->n - 1; ++idx) // find the insertion point
+					if (ma->a[idx].score < b.score) break;
+				insertion = idx;
+				for (idx = ma->n - 1; idx > insertion; --idx) ma->a[idx] = ma->a[idx-1];
+				ma->a[idx] = b;
 			}
 			++n;
 		}
@@ -198,7 +202,7 @@ static int mem_pair(const mem_opt_t *opt, const bntseq_t *bns, const mem_pestat_
 	ks_introsort_128(v.n, v.a);
 	y[0] = y[1] = y[2] = y[3] = -1;
 	//for (i = 0; i < v.n; ++i) printf("[%d]\t%d\t%c%ld\n", i, (int)(v.a[i].y&1)+1, "+-"[v.a[i].y>>1&1], (long)v.a[i].x);
-	for (i = 0; i < v.n; ++i) {
+	for (i = 0; (size_t)i < v.n; ++i) {
 		for (r = 0; r < 2; ++r) { // loop through direction
 			int dir = r<<1 | (v.a[i].y>>1&1), which;
 			if (pes[dir].failed) continue; // invalid orientation
@@ -209,7 +213,7 @@ static int mem_pair(const mem_opt_t *opt, const bntseq_t *bns, const mem_pestat_
 				int q;
 				double ns;
 				pair64_t *p;
-				if ((v.a[k].y&3) != which) continue;
+				if ((v.a[k].y&3) != (uint64_t)which) continue;
 				dist = (int64_t)v.a[i].x - v.a[k].x;
 				//printf("%d: %lld\n", k, dist);
 				if (dist > pes[dir].high) break;
@@ -266,11 +270,11 @@ int mem_sam_pe(const mem_opt_t *opt, const bntseq_t *bns, const uint8_t *pac, co
 		mem_alnreg_v b[2];
 		kv_init(b[0]); kv_init(b[1]);
 		for (i = 0; i < 2; ++i)
-			for (j = 0; j < a[i].n; ++j)
+			for (j = 0; (size_t)j < a[i].n; ++j)
 				if (a[i].a[j].score >= a[i].a[0].score  - opt->pen_unpaired)
 					kv_push(mem_alnreg_t, b[i], a[i].a[j]);
 		for (i = 0; i < 2; ++i)
-			for (j = 0; j < b[i].n && j < opt->max_matesw; ++j)
+			for (j = 0; (size_t)j < b[i].n && j < opt->max_matesw; ++j)
 				n += mem_matesw(opt, bns, pac, pes, &b[i].a[j], s[!i].l_seq, (uint8_t*)s[!i].seq, &a[!i]);
 		free(b[0].a); free(b[1].a);
 	}
@@ -325,7 +329,7 @@ int mem_sam_pe(const mem_opt_t *opt, const bntseq_t *bns, const uint8_t *pac, co
 			int k = a[i].a[z[i]].secondary_all;
 			if (k >= 0 && k < n_pri[i]) { // switch secondary and primary if both of them are non-ALT
 				assert(a[i].a[k].secondary_all < 0);
-				for (j = 0; j < a[i].n; ++j)
+				for (j = 0; (size_t)j < a[i].n; ++j)
 					if (a[i].a[j].secondary_all == k || j == k)
 						a[i].a[j].secondary_all = z[i];
 				a[i].a[z[i]].secondary_all = -1;
@@ -342,7 +346,7 @@ int mem_sam_pe(const mem_opt_t *opt, const bntseq_t *bns, const uint8_t *pac, co
 			h[i].flag |= 0x40<<i | extra_flag;
 			h[i].XA = XA[i]? XA[i][z[i]] : 0;
 			aa[i][n_aa[i]++] = h[i];
-			if (n_pri[i] < a[i].n) { // the read has ALT hits
+			if (n_pri[i] >= 0 && (size_t)n_pri[i] < a[i].n) { // the read has ALT hits
 				mem_alnreg_t *p = &a[i].a[n_pri[i]];
 				if (p->score < opt->T || p->secondary >= 0 || !p->is_alt) continue;
 				g[i] = mem_reg2aln(opt, bns, pac, s[i].l_seq, s[i].seq, p);
@@ -362,7 +366,7 @@ int mem_sam_pe(const mem_opt_t *opt, const bntseq_t *bns, const uint8_t *pac, co
 		for (i = 0; i < 2; ++i) {
 			free(h[i].cigar); free(g[i].cigar);
 			if (XA[i] == 0) continue;
-			for (j = 0; j < a[i].n; ++j) free(XA[i][j]);
+			for (size_t idx = 0; idx < a[i].n; ++idx) free(XA[i][idx]);
 			free(XA[i]);
 		}
 	} else goto no_pairing;
@@ -373,7 +377,7 @@ no_pairing:
 		int which = -1;
 		if (a[i].n) {
 			if (a[i].a[0].score >= opt->T) which = 0;
-			else if (n_pri[i] < a[i].n && a[i].a[n_pri[i]].score >= opt->T)
+			else if (n_pri[i] >= 0 && (size_t)n_pri[i] < a[i].n && a[i].a[n_pri[i]].score >= opt->T)
 				which = n_pri[i];
 		}
 		if (which >= 0) h[i] = mem_reg2aln(opt, bns, pac, s[i].l_seq, s[i].seq, &a[i].a[which]);

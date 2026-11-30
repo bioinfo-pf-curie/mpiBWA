@@ -113,7 +113,8 @@ static void smem_aux_destroy(smem_aux_t *a)
 
 static void mem_collect_intv(const mem_opt_t *opt, const bwt_t *bwt, int len, const uint8_t *seq, smem_aux_t *a)
 {
-	int i, k, x = 0, old_n;
+	size_t i;
+	int k, x = 0, old_n;
 	int start_width = 1;
 	int split_len = (int)(opt->min_seed_len * opt->split_factor + .499);
 	a->mem.n = 0;
@@ -134,10 +135,10 @@ static void mem_collect_intv(const mem_opt_t *opt, const bwt_t *bwt, int len, co
 	for (k = 0; k < old_n; ++k) {
 		bwtintv_t *p = &a->mem.a[k];
 		int start = p->info>>32, end = (int32_t)p->info;
-		if (end - start < split_len || p->x[2] > opt->split_width) continue;
+		if (end - start < split_len || opt->split_width < 0 || p->x[2] > (uint64_t)opt->split_width) continue;
 		bwt_smem1(bwt, len, seq, (start + end)>>1, p->x[2]+1, &a->mem1, a->tmpv);
 		for (i = 0; i < a->mem1.n; ++i)
-			if ((uint32_t)a->mem1.a[i].info - (a->mem1.a[i].info>>32) >= opt->min_seed_len)
+			if (opt->min_seed_len <= 0 || (uint32_t)a->mem1.a[i].info - (a->mem1.a[i].info>>32) >= (uint64_t)opt->min_seed_len)
 				kv_push(bwtintv_t, a->mem, a->mem1.a[i]);
 	}
 	// third pass: LAST-like
@@ -233,10 +234,11 @@ int mem_chain_weight(const mem_chain_t *c)
 
 void mem_print_chain(const bntseq_t *bns, mem_chain_v *chn)
 {
-	int i, j;
+	size_t i;
+	int j;
 	for (i = 0; i < chn->n; ++i) {
 		mem_chain_t *p = &chn->a[i];
-		err_printf("* Found CHAIN(%d): n=%d; weight=%d", i, p->n, mem_chain_weight(p));
+		err_printf("* Found CHAIN(%zu): n=%d; weight=%d", i, p->n, mem_chain_weight(p));
 		for (j = 0; j < p->n; ++j) {
 			bwtint_t pos;
 			int is_rev;
@@ -250,7 +252,8 @@ void mem_print_chain(const bntseq_t *bns, mem_chain_v *chn)
 
 mem_chain_v mem_chain(const mem_opt_t *opt, const bwt_t *bwt, const bntseq_t *bns, int len, const uint8_t *seq, void *buf)
 {
-	int i, b, e, l_rep;
+	size_t i;
+	int b, e, l_rep;
 	int64_t l_pac = bns->l_pac;
 	mem_chain_v chain;
 	kbtree_t(chn) *tree;
@@ -262,21 +265,24 @@ mem_chain_v mem_chain(const mem_opt_t *opt, const bwt_t *bwt, const bntseq_t *bn
 
 	aux = buf? (smem_aux_t*)buf : smem_aux_init();
 	mem_collect_intv(opt, bwt, len, seq, aux);
-	for (i = 0, b = e = l_rep = 0; i < aux->mem.n; ++i) { // compute frac_rep
+	b = e = l_rep = 0;
+	for (i = 0; i < aux->mem.n; ++i) { // compute frac_rep
 		bwtintv_t *p = &aux->mem.a[i];
 		int sb = (p->info>>32), se = (uint32_t)p->info;
-		if (p->x[2] <= opt->max_occ) continue;
+		if (opt->max_occ >= 0 && p->x[2] <= (uint64_t)opt->max_occ) continue;
 		if (sb > e) l_rep += e - b, b = sb, e = se;
 		else e = e > se? e : se;
 	}
 	l_rep += e - b;
 	for (i = 0; i < aux->mem.n; ++i) {
 		bwtintv_t *p = &aux->mem.a[i];
-		int step, count, slen = (uint32_t)p->info - (p->info>>32); // seed length
-		int64_t k;
+		int count, slen = (uint32_t)p->info - (p->info>>32); // seed length
+		uint64_t k, step;
+		if (opt->max_occ <= 0) continue;
 		// if (slen < opt->min_seed_len) continue; // ignore if too short or too repetitive
-		step = p->x[2] > opt->max_occ? p->x[2] / opt->max_occ : 1;
-		for (k = count = 0; k < p->x[2] && count < opt->max_occ; k += step, ++count) {
+		step = p->x[2] > (uint64_t)opt->max_occ? p->x[2] / (uint64_t)opt->max_occ : 1;
+		count = 0;
+		for (k = 0; k < p->x[2] && count < opt->max_occ; k += step, ++count) {
 			mem_chain_t tmp, *lower, *upper;
 			mem_seed_t s;
 			int rid, to_add = 0;
@@ -344,7 +350,7 @@ int mem_chain_flt(const mem_opt_t *opt, int n_chn, mem_chain_t *a)
 	kv_push(int, chains, 0);
 	for (i = 1; i < n_chn; ++i) {
 		int large_ovlp = 0;
-		for (k = 0; k < chains.n; ++k) {
+		for (k = 0; (size_t)k < chains.n; ++k) {
 			int j = chains.a[k];
 			int b_max = chn_beg(a[j]) > chn_beg(a[i])? chn_beg(a[j]) : chn_beg(a[i]);
 			int e_min = chn_end(a[j]) < chn_end(a[i])? chn_end(a[j]) : chn_end(a[i]);
@@ -360,12 +366,12 @@ int mem_chain_flt(const mem_opt_t *opt, int n_chn, mem_chain_t *a)
 				}
 			}
 		}
-		if (k == chains.n) {
+		if ((size_t)k == chains.n) {
 			kv_push(int, chains, i);
 			a[i].kept = large_ovlp? 2 : 3;
 		}
 	}
-	for (i = 0; i < chains.n; ++i) {
+	for (i = 0; (size_t)i < chains.n; ++i) {
 		mem_chain_t *c = &a[chains.a[i]];
 		if (c->first >= 0) a[c->first].kept = 1;
 	}
@@ -492,7 +498,8 @@ typedef kvec_t(int) int_v;
 
 static void mem_mark_primary_se_core(const mem_opt_t *opt, int n, mem_alnreg_t *a, int_v *z)
 { // similar to the loop in mem_chain_flt()
-	int i, k, tmp;
+	int i, tmp;
+	size_t k;
 	tmp = opt->a + opt->b;
 	tmp = opt->o_del + opt->e_del > tmp? opt->o_del + opt->e_del : tmp;
 	tmp = opt->o_ins + opt->e_ins > tmp? opt->o_ins + opt->e_ins : tmp;
@@ -668,7 +675,7 @@ void mem_chain2aln(const mem_opt_t *opt, const bntseq_t *bns, const uint8_t *pac
 		mem_alnreg_t *a;
 		s = &c->seeds[(uint32_t)srt[k]];
 
-		for (i = 0; i < av->n; ++i) { // test whether extension has been made before
+		for (i = 0; (size_t)i < av->n; ++i) { // test whether extension has been made before
 			mem_alnreg_t *p = &av->a[i];
 			int64_t rd;
 			int qd, w, max_gap;
@@ -685,7 +692,7 @@ void mem_chain2aln(const mem_opt_t *opt, const bntseq_t *bns, const uint8_t *pac
 			w = max_gap < p->w? max_gap : p->w;
 			if (qd - rd < w && rd - qd < w) break;
 		}
-		if (i < av->n) { // the seed is (almost) contained in an existing alignment; further testing is needed to confirm it is not leading to a different aln
+		if ((size_t)i < av->n) { // the seed is (almost) contained in an existing alignment; further testing is needed to confirm it is not leading to a different aln
 			if (bwa_verbose >= 4)
 				printf("** Seed(%d) [%ld;%ld,%ld] is almost contained in an existing alignment [%d,%d) <=> [%ld,%ld)\n",
 					   k, (long)s->len, (long)s->qbeg, (long)s->rbeg, av->a[i].qb, av->a[i].qe, (long)av->a[i].rb, (long)av->a[i].re);
@@ -936,12 +943,12 @@ void mem_aln2sam(const mem_opt_t *opt, const bntseq_t *bns, kstring_t *str, bseq
 	if (p->XA) { kputsn((opt->flag & MEM_F_XB)? "\tXB:Z:" : "\tXA:Z:", 6, str); kputs(p->XA, str); }
 	if (s->comment) { kputc('\t', str); kputs(s->comment, str); }
 	if ((opt->flag&MEM_F_REF_HDR) && p->rid >= 0 && bns->anns[p->rid].anno != 0 && bns->anns[p->rid].anno[0] != 0) {
-		int tmp;
+		size_t tmp;
 		kputsn("\tXR:Z:", 6, str);
 		tmp = str->l;
 		kputs(bns->anns[p->rid].anno, str);
-		for (i = tmp; i < str->l; ++i) // replace TAB in the comment to SPACE
-			if (str->s[i] == '\t') str->s[i] = ' ';
+		for (size_t idx = tmp; idx < str->l; ++idx) // replace TAB in the comment to SPACE
+			if (str->s[idx] == '\t') str->s[idx] = ' ';
 	}
 	kputc('\n', str);
 }
@@ -980,10 +987,10 @@ void mem_reorder_primary5(int T, mem_alnreg_v *a)
 {
 	int k, n_pri = 0, left_st = INT_MAX, left_k = -1;
 	mem_alnreg_t t;
-	for (k = 0; k < a->n; ++k)
+	for (k = 0; (size_t)k < a->n; ++k)
 		if (a->a[k].secondary < 0 && !a->a[k].is_alt && a->a[k].score >= T) ++n_pri;
 	if (n_pri <= 1) return; // only one alignment
-	for (k = 0; k < a->n; ++k) {
+	for (k = 0; (size_t)k < a->n; ++k) {
 		mem_alnreg_t *p = &a->a[k];
 		if (p->secondary >= 0 || p->is_alt || p->score < T) continue;
 		if (p->qb < left_st) left_st = p->qb, left_k = k;
@@ -991,7 +998,7 @@ void mem_reorder_primary5(int T, mem_alnreg_v *a)
 	assert(a->a[0].secondary < 0);
 	if (left_k == 0) return; // no need to reorder
 	t = a->a[0], a->a[0] = a->a[left_k], a->a[left_k] = t;
-	for (k = 1; k < a->n; ++k) { // update secondary and secondary_all
+	for (k = 1; (size_t)k < a->n; ++k) { // update secondary and secondary_all
 		mem_alnreg_t *p = &a->a[k];
 		if (p->secondary == 0) p->secondary = left_k;
 		else if (p->secondary == left_k) p->secondary = 0;
@@ -1013,7 +1020,7 @@ void mem_reg2sam(const mem_opt_t *opt, const bntseq_t *bns, const uint8_t *pac, 
 		XA = mem_gen_alt(opt, bns, pac, a, s->l_seq, s->seq);
 	kv_init(aa);
 	str.l = str.m = 0; str.s = 0;
-	for (k = l = 0; k < a->n; ++k) {
+	for (k = l = 0; (size_t)k < a->n; ++k) {
 		mem_alnreg_t *p = &a->a[k];
 		mem_aln_t *q;
 		if (p->score < opt->T) continue;
@@ -1037,14 +1044,14 @@ void mem_reg2sam(const mem_opt_t *opt, const bntseq_t *bns, const uint8_t *pac, 
 		t.flag |= extra_flag;
 		mem_aln2sam(opt, bns, &str, s, 1, &t, 0, m);
 	} else {
-		for (k = 0; k < aa.n; ++k)
+		for (k = 0; (size_t)k < aa.n; ++k)
 			mem_aln2sam(opt, bns, &str, s, aa.n, aa.a, k, m);
-		for (k = 0; k < aa.n; ++k) free(aa.a[k].cigar);
+		for (k = 0; (size_t)k < aa.n; ++k) free(aa.a[k].cigar);
 		free(aa.a);
 	}
 	s->sam = str.s;
 	if (XA) {
-		for (k = 0; k < a->n; ++k) free(XA[k]);
+		for (k = 0; (size_t)k < a->n; ++k) free(XA[k]);
 		free(XA);
 	}
 }
@@ -1064,7 +1071,7 @@ mem_alnreg_v mem_align1_core(const mem_opt_t *opt, const bwt_t *bwt, const bntse
 	if (bwa_verbose >= 4) mem_print_chain(bns, &chn);
 
 	kv_init(regs);
-	for (i = 0; i < chn.n; ++i) {
+	for (i = 0; (size_t)i < chn.n; ++i) {
 		mem_chain_t *p = &chn.a[i];
 		if (bwa_verbose >= 4) err_printf("* ---> Processing chain(%d) <---\n", i);
 		mem_chain2aln(opt, bns, pac, l_seq, (uint8_t*)seq, p, &regs);
@@ -1074,12 +1081,12 @@ mem_alnreg_v mem_align1_core(const mem_opt_t *opt, const bwt_t *bwt, const bntse
 	regs.n = mem_sort_dedup_patch(opt, bns, pac, (uint8_t*)seq, regs.n, regs.a);
 	if (bwa_verbose >= 4) {
 		err_printf("* %ld chains remain after removing duplicated chains\n", regs.n);
-		for (i = 0; i < regs.n; ++i) {
+		for (i = 0; (size_t)i < regs.n; ++i) {
 			mem_alnreg_t *p = &regs.a[i];
 			printf("** %d, [%d,%d) <=> [%ld,%ld)\n", p->score, p->qb, p->qe, (long)p->rb, (long)p->re);
 		}
 	}
-	for (i = 0; i < regs.n; ++i) {
+	for (i = 0; (size_t)i < regs.n; ++i) {
 		mem_alnreg_t *p = &regs.a[i];
 		if (p->rid >= 0 && bns->anns[p->rid].is_alt)
 			p->is_alt = 1;

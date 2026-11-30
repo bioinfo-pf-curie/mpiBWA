@@ -283,6 +283,7 @@ void find_process_starting_offset_mt(size_t *goff, size_t size, char* file_to_re
 		res = MPI_Get_count(&status, MPI_CHAR, &bytes_read);
 		assert(res == MPI_SUCCESS);
 		p = buffer_r0;
+		q = buffer_r0;
     		e = buffer_r0 + bytes_read;
 
 		/*
