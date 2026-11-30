@@ -255,6 +255,7 @@ void find_process_starting_offset_mt(size_t *goff, size_t size, char* file_to_re
 	int res; //used to assert success of MPI communications
 	MPI_File mpi_fd = NULL; // file descriptor used to open and read from the right file
 	MPI_Status status;
+	int bytes_read;
 	res = MPI_File_open(MPI_COMM_WORLD, file_to_read,  MPI_MODE_RDONLY , MPI_INFO_NULL, &mpi_fd); //open the wanted file
 	assert(res==MPI_SUCCESS);
 	
@@ -279,8 +280,10 @@ void find_process_starting_offset_mt(size_t *goff, size_t size, char* file_to_re
 
       		res = MPI_File_read_at(mpi_fd,  (MPI_Offset)goff[first_index + k], buffer_r0, tmp_sz, MPI_CHAR, &status);
     		assert(res == MPI_SUCCESS);
+		res = MPI_Get_count(&status, MPI_CHAR, &bytes_read);
+		assert(res == MPI_SUCCESS);
 		p = buffer_r0;
-    		e = buffer_r0 + tmp_sz;
+    		e = buffer_r0 + bytes_read;
 
 		/*
 		while (p++ != e){if (*p == '\n' && *(p+1) == '+' && *(p+2) == '\n') {p++; break;}}
@@ -295,17 +298,25 @@ void find_process_starting_offset_mt(size_t *goff, size_t size, char* file_to_re
         	k++;
 		*/
 		while (p < e) {
-                        if (*p != '@') { p++; continue; }
-                        if (p != buffer_r0 && *(p-1) != '\n') { p++; continue; }
-                        q = p + 1;
-                        while (q < e && *q != '\n') q++; q++;
-                        while (q < e && *q != '\n') q++; q++;
-                if (q < e && *q == '+') break;
-                p++;
+			if (*p != '@') { p++; continue; }
+			if (p != buffer_r0 && *(p-1) != '\n') { p++; continue; }
+			q = p + 1;
+			while (q < e && *q != '\n') q++;
+			if (q == e) break;
+			q++;
+			while (q < e && *q != '\n') q++;
+			if (q == e) break;
+			q++;
+			if (q < e && *q == '+') break;
+			p++;
+		}
 
-                }
-
-                assert(*p == '@');
+		if (p == e || q == e) {
+			fprintf(stderr, "Could not find a FASTQ record boundary within %ld bytes at offset %zu in %s\n",
+				(long)tmp_sz, goff[first_index + k], file_to_read);
+			MPI_Abort(MPI_COMM_WORLD, 1);
+			return;
+		}
                 //we update begining offsets with the found value
                 goff[first_index + k] += p - buffer_r0;
                 memset( buffer_r0, 0, tmp_sz * sizeof(char));
