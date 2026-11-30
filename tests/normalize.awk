@@ -1,4 +1,4 @@
-# Ignore headers, record order (sorted by the caller), and BWA's MQ tag.
+# Ignore headers and record order (sorted by the caller).
 # Sort optional tags within each record to avoid comparing tag ordering.
 BEGIN { FS = OFS = "\t" }
 /^@/ { next }
@@ -8,8 +8,7 @@ NF < 11 {
 }
 {
     n = 0
-    for (i = 12; i <= NF; i++)
-        if ($i !~ /^MQ:/) {
+    for (i = 12; i <= NF; i++) {
             tag = $i
             j = n
             while (j > 0 && tags[j] > tag) {
@@ -18,7 +17,7 @@ NF < 11 {
             }
             tags[j + 1] = tag
             n++
-        }
+    }
     line = $1
     for (i = 2; i <= 11; i++) line = line OFS $i
     for (i = 1; i <= n; i++) line = line OFS tags[i]

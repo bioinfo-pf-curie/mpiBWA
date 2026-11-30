@@ -1,3 +1,7 @@
+Unreleased
+    - incorporate selected BWA-MEM 0.7.19 changes: mate-quality tags, optional XB tags, and ALT-name bounds checking (#77)
+    - remove compilation warning and add tests (#76)
+
 version-1.5.5
     - remove compilation warning (#61,#64)
     - fixes in mpiBWAByChr(#61)
@@ -233,4 +237,3 @@ Reproducibility : ok
 Command line :mpi_run -n 352 -c 8
 or : MSUB -n 352
 MSUB -c 8
-

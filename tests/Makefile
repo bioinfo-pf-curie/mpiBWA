@@ -27,7 +27,7 @@ $(WORK)/index.ok:
 	timeout "$(MPIBWA_TEST_TIMEOUT)" "$(IDX)" "$(REF)" > "$(WORK)/index.log" 2>&1
 	touch "$@"
 
-# Build normalized BWA references, omitting the MQ tag and sorting records.
+# Build normalized BWA references, sorting records and optional tags.
 define REFERENCE
 $(WORK)/bwa-$(1).norm: $(WORK)/index.ok
 	timeout "$$(MPIBWA_TEST_TIMEOUT)" "$$(BWA)" mem -t "$$(MPIBWA_TEST_THREADS)" "$$(REF)" $(2) > "$$(WORK)/bwa-$(1).sam" 2> "$$(WORK)/bwa-$(1).log"
@@ -37,6 +37,10 @@ $(eval $(call REFERENCE,paired,"$(R1)" "$(R2)"))
 $(eval $(call REFERENCE,trimmed,"$(T1)" "$(T2)"))
 $(eval $(call REFERENCE,single,"$(R1)"))
 $(eval $(call REFERENCE,tiny,"$(TINY)"))
+$(WORK)/bwa-xb.norm: $(WORK)/index.ok
+	timeout "$(MPIBWA_TEST_TIMEOUT)" "$(BWA)" mem -u -t "$(MPIBWA_TEST_THREADS)" "$(REF)" "$(R1)" "$(R2)" > "$(WORK)/bwa-xb.sam" 2> "$(WORK)/bwa-xb.log"
+	awk -f "$(NORMALIZE)" "$(WORK)/bwa-xb.sam" | sort > "$@"
+	grep -q 'XB:Z:' "$(WORK)/bwa-xb.sam"
 
 # $(1) label, $(2) program, $(3) inputs, $(4) flags, $(5) reference,
 # $(6) output files, $(7) ranks, $(8) threads.
@@ -52,6 +56,8 @@ $(WORK)/$(1).ok: $(WORK)/bwa-$(5).norm
 	touch "$$@"
 endef
 $(eval $(call CASE,mpi-paired,$(MPIBWA),"$(R1)" "$(R2)",,paired,"$(WORK)/mpi-paired/output.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
+$(eval $(call CASE,mpi-xb,$(MPIBWA),"$(R1)" "$(R2)",-u,xb,"$(WORK)/mpi-xb/output.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
+$(eval $(call CASE,chr-xb,$(BYCHR),"$(R1)" "$(R2)",-u,xb,"$(WORK)/chr-xb/chr1.sam" "$(WORK)/chr-xb/unmapped.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,mpi-paired-bgzf,$(MPIBWA),"$(R1)" "$(R2)",-g,paired,"$(WORK)/mpi-paired-bgzf/output.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,mpi-trimmed,$(MPIBWA),"$(T1)" "$(T2)",-g,trimmed,"$(WORK)/mpi-trimmed/output.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,chr-paired,$(BYCHR),"$(R1)" "$(R2)",,paired,"$(WORK)/chr-paired/chr1.sam" "$(WORK)/chr-paired/unmapped.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
@@ -79,9 +85,19 @@ $(WORK)/fixmate-multi.ok: $(WORK)/fixmate-one.norm
 	timeout "$(MPIBWA_TEST_TIMEOUT)" "$(MPIEXEC)" -n "$(MPIBWA_TEST_RANKS)" "$(BYCHR)" mem -t "$(MPIBWA_TEST_THREADS)" -f -o "$(WORK)/fixmate-multi/output" "$(REF)" "$(R1)" "$(R2)" > "$(WORK)/fixmate-multi.log" 2>&1
 	cat "$(WORK)/fixmate-multi/chr1.sam" "$(WORK)/fixmate-multi/unmapped.sam" | awk -f "$(NORMALIZE)" | sort > "$(WORK)/fixmate-multi.norm"
 	cmp "$(WORK)/fixmate-one.norm" "$(WORK)/fixmate-multi.norm"
+	awk -F '\t' '!/^@/ { n=0; for (i=12; i<=NF; i++) if ($$i ~ /^MQ:/) n++; if (n>1) exit 1 }' "$(WORK)/fixmate-multi/chr1.sam" "$(WORK)/fixmate-multi/unmapped.sam"
 	@echo "PASS fixmate rank consistency"
 	touch "$@"
 
+$(WORK)/alt-overlong.ok: $(WORK)/index.ok
+	mkdir -p "$(WORK)/alt-overlong"
+	for ext in ann amb bwt pac sa; do cp "$(REF).$$ext" "$(WORK)/alt-overlong/ref.$$ext"; done
+	awk 'BEGIN { for (i=0; i<1100; i++) printf "A"; print "" }' > "$(WORK)/alt-overlong/ref.alt"
+	if timeout "$(MPIBWA_TEST_TIMEOUT)" "$(IDX)" "$(WORK)/alt-overlong/ref" > "$(WORK)/alt-overlong.log" 2>&1; then echo "Expected an error for the overlong ALT name"; exit 1; fi
+	grep -q 'sequence name longer than' "$(WORK)/alt-overlong.log"
+	@echo "PASS overlong ALT name"
+	touch "$@"
+
 .PHONY: all
-all: $(CASE_TARGETS) $(WORK)/fixmate-multi.ok
+all: $(CASE_TARGETS) $(WORK)/fixmate-multi.ok $(WORK)/alt-overlong.ok
 	@echo "All integration checks passed."

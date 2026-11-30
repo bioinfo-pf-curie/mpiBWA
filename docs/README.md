@@ -108,6 +108,7 @@ If you want to split the results of the alignment by chromosome, use `mpiBWAByCh
 ### Options
 
 * `bwa mem` options can be passed from command line (e.g. `mpiBWA mem -t 8 -k 18`)
+* `-u` output alternative alignments in the BWA 0.7.19 `XB` tag, including score and mapping quality, instead of the `XA` tag
 * `-f` add this option if you want to fix the mates during the mapping (optionnal)
 * `-b` add this option to write output files in BAM format
 * `-g` add this option to write output files in BGZF format
@@ -390,6 +391,5 @@ This work is based on the original bwa aligner ([Burrow-Wheeler Aligner for shor
 Shared memory with MPI:
 
 * Latham R. et al. [Implementing MPI-IO Atomic Mode and Shared File Pointers Using MPI One-Sided Communication](https://journals.sagepub.com/doi/abs/10.1177/1094342007077859), 2007.
-
 
 

@@ -5,7 +5,7 @@ mpiBWA's alignment records with original BWA-MEM. It exercises paired-end,
 trimmed, single-end, SAM, BGZF, small-input, and fixmate paths.
 
 Prerequisites: GNU Make, Bash, `awk`, `sort`, `gzip`, `timeout`, MPI
-(`mpirun`), and original BWA (`bwa`) available on `PATH`. Run from the build
+(`mpirun`), and original BWA 0.7.19 (`bwa`) available on `PATH`. Run from the build
 directory:
 
 ```sh
@@ -15,7 +15,7 @@ make test
 `make check` also runs the suite. If `bwa` or `mpirun` is missing, Automake
 reports the suite as skipped. Use the BWA version appropriate for your mpiBWA
 version; different BWA versions can legitimately produce different alignments.
-Comparisons ignore SAM headers, record order, and the `MQ` tag. The fixmate
+Comparisons ignore SAM headers and record order. The fixmate
 check compares mpiBWAByChr output from one and multiple ranks because BWA-MEM
 does not provide mpiBWA's `-f` option. Two additional small-input checks use
 one rank and 16 threads to exercise the original stress-test configuration.

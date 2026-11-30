@@ -197,7 +197,11 @@ bntseq_t *bns_restore(const char *prefix)
 				}
 				while (c != '\n' && c != EOF) c = fgetc(fp);
 				i = 0;
-			} else str[i++] = c; // FIXME: potential segfault here
+			} else {
+				if (i >= (int)sizeof(str) - 2)
+					err_fatal(__func__, "sequence name longer than 1023 characters\n");
+				str[i++] = c;
+			}
 		}
 		kh_destroy(str, h);
 		fclose(fp);
