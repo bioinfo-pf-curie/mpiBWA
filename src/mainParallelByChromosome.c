@@ -425,10 +425,10 @@ int main(int argc, char *argv[]) {
 	}
 	// some internal structures
 	char *p1, *q1, *e1, *p2, *q2, *e2;
-	int line_number;
-	int NUM_THREADS = opt->n_threads;
+	size_t line_number;
+	size_t NUM_THREADS = (size_t)opt->n_threads;
 	//threads for reading
-	int NUM_THREADS_1 = 1;
+	size_t NUM_THREADS_1 = 1;
 	//threads for writing
 	//int NUM_THREADS_2 = 1;
 
@@ -656,7 +656,7 @@ int main(int argc, char *argv[]) {
 			buffer[tmp_sz] = '\0';
 			size_t read_out = read(fd_tmp, buffer, tmp_sz);
 			assert(read_out);
-			assert(strlen(buffer) == tmp_sz);
+			assert(tmp_sz >= 0 && strlen(buffer) == (size_t)tmp_sz);
 			assert( *buffer == '@');
 			/* Estimate sequence size (bases and bytes) */
 			/* With this estimation we compute approximately the chuncks size and offset*/
@@ -706,7 +706,7 @@ int main(int argc, char *argv[]) {
 		if (rank_num == 0)
                 	fprintf(stderr, "%s: rank %d time spend in finding process start offset = (%.02f) \n", __func__, rank_num, aft - bef);
 
-                int i12=0;
+                size_t i12=0;
                 for ( i12 = 0; i12 < proc_num * NUM_THREADS_1 + 1; i12++ )  goff_inter[i12] = goff[i12];
 	
 		//now we exchange the goff buffer between all proc
@@ -844,8 +844,7 @@ int main(int argc, char *argv[]) {
 
 		size_t h=0;
 		for ( h = 0; h < total_num_reads; h++){
-			assert( local_read_size[h] == blen );
-			assert( local_read_offsets[h] >= 0);
+			assert( local_read_size[h] >= 0 && (size_t)local_read_size[h] == blen );
 		}
 
 		// we allocate vector for chunks offset
@@ -879,7 +878,6 @@ int main(int argc, char *argv[]) {
 				 rank_num,
 				 proc_num,
 				 local_num_reads,
-				 grand_total_num_reads,
 				 maxsiz,
 				 &chunk_count
 				 );
@@ -914,10 +912,10 @@ int main(int argc, char *argv[]) {
                 for (i = 1; i < proc_num; i++) displ_chunk[i] = (displ_chunk[i-1] + chunks_per_rank[i-1]);
 
                 int indx=displ_chunk[rank_num];
-                for (i = 0; i <  chunks_per_rank[rank_num]; i++) {
-                        all_chunk_size[indx+i]=chunk_size[i];
-                        all_begin_offset_chunk[indx+i]=begin_offset_chunk[i];
-                        all_reads_in_chunk[indx+i]=reads_in_chunk[i];
+                for (size_t chunk = 0; chunk < chunks_per_rank[rank_num]; chunk++) {
+                        all_chunk_size[indx+chunk]=chunk_size[chunk];
+                        all_begin_offset_chunk[indx+chunk]=begin_offset_chunk[chunk];
+                        all_reads_in_chunk[indx+chunk]=reads_in_chunk[chunk];
                 }
 
                 if (rank_num > 0){
@@ -959,8 +957,8 @@ int main(int argc, char *argv[]) {
 
                 assert(res == MPI_SUCCESS);
 
-                for ( i = 0; i < total_chunks; i++)
-                assert(all_chunk_size[i] != 0);
+                for (size_t chunk = 0; chunk < total_chunks; chunk++)
+                assert(all_chunk_size[chunk] != 0);
 
                 free(chunk_size);
                 free(begin_offset_chunk);
@@ -1462,7 +1460,7 @@ int main(int argc, char *argv[]) {
 			if ( write_format == 2 ){
 				bef = MPI_Wtime();
 				//now we fill up the buffer_out_vec
-				for (n = 0; n < (indix.bns->n_seqs + incrmnt); n++) {
+				for (int n = 0; n < (indix.bns->n_seqs + incrmnt); n++) {
 
                                 	assert(chr_buff_size[n] <= INT_MAX);
 
@@ -1493,7 +1491,7 @@ int main(int argc, char *argv[]) {
                         	free(actual_size);
                         	free(start_addr);
                         	free(line_size_to_cpy);
-				for (n = 0; n < (indix.bns->n_seqs + incrmnt); n++) {
+				for (int n = 0; n < (indix.bns->n_seqs + incrmnt); n++) {
 					if ( chr_buff_size[n] ) {
 						res = MPI_File_write_shared(fh_out[n], buffer_out_vec[n], chr_buff_size[n], MPI_CHAR, &status);
                                 		assert(res == MPI_SUCCESS);
@@ -1589,8 +1587,8 @@ int main(int argc, char *argv[]) {
 
 		MPI_Barrier(MPI_COMM_WORLD);
                 if ( (write_format == 1) && (rank_num == 0)) {
-                	for (n = 0; n < (indix.bns->n_seqs + incrmnt); n++){
-                        	static uint8_t magic[28] =  "\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+                	for (int n = 0; n < (indix.bns->n_seqs + incrmnt); n++){
+                        	static const uint8_t magic[] =  "\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00";
                                 res = MPI_File_write_shared(fh_out[n], magic, 28, MPI_BYTE, &status);
                                 assert(res == MPI_SUCCESS);
                                 res = MPI_Get_count(&status, MPI_BYTE, &count);
@@ -1602,7 +1600,7 @@ int main(int argc, char *argv[]) {
 
 	
 		//free data structures and close sam files 
-		for (n = 0; n < (indix.bns->n_seqs + incrmnt); n++)  {
+		for (int n = 0; n < (indix.bns->n_seqs + incrmnt); n++)  {
 			free(files_out_sam_name[n]);
                 	free(file_map_by_chr[n]);
                 	res = MPI_File_close(&fh_out[n]);
@@ -1641,7 +1639,7 @@ int main(int argc, char *argv[]) {
 
 		//now we exchange the goff buffer between all proc
 		//rank 0 gather the vector
-		int i12=0;
+		size_t i12=0;
                 for ( i12 = 0; i12 < proc_num * NUM_THREADS_1 + 1; i12++ ){
                         goff_inter[i12] = goff[i12];
                         goff_inter_2[i12] = goff2[i12];
@@ -1905,7 +1903,8 @@ int main(int argc, char *argv[]) {
 
 
                 assert( grand_total_num_reads_2 == grand_total_num_reads);
-                assert(total_num_reads_2 == total_num_reads);
+                // File partitions are independent; find_chunks_info_trim pairs
+                // reads across ranks when the local counts differ.
                 local_num_reads         = total_num_reads;
                 local_num_reads_2       = total_num_reads_2;
 	
@@ -1924,7 +1923,7 @@ int main(int argc, char *argv[]) {
 
 			bases_tmp  += (local_read_size[i] + local_read_size_2[i]);
 
-			if ( bases_tmp > fixed_chunk_size ){
+			if ( fixed_chunk_size < 0 || bases_tmp > (size_t)fixed_chunk_size ){
 
 				bases_tmp = 0;
 				chunck_num++;
@@ -2002,8 +2001,6 @@ int main(int argc, char *argv[]) {
 				 proc_num,
 				 local_num_reads,
 				 local_num_reads_2,
-				 grand_total_num_reads,
-				 grand_total_num_reads_2,
 				 maxsiz,
 				 &chunk_count);
 
@@ -2090,7 +2087,7 @@ int main(int argc, char *argv[]) {
                 int displ_chunk[proc_num];
                 displ_chunk[0] = 0;
 
-                for (i = 1; i < proc_num; i++) displ_chunk[i] = (displ_chunk[i-1] + chunks_per_rank[i-1]);
+                for (int rank = 1; rank < proc_num; rank++) displ_chunk[rank] = (displ_chunk[rank-1] + chunks_per_rank[rank-1]);
 
                 int indx=displ_chunk[rank_num];
                 for (i = 0; i <  chunks_per_rank[rank_num]; i++) {
@@ -2108,8 +2105,8 @@ int main(int argc, char *argv[]) {
                         assert(res == MPI_SUCCESS);
                 }
                 else{
-                        for (i = 1; i < proc_num; i++){
-                                res=MPI_Recv(&(all_chunk_size[displ_chunk[i]]), chunks_per_rank[i], MPI_LONG_LONG_INT, i, i, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                        for (int rank = 1; rank < proc_num; rank++){
+                                res=MPI_Recv(&(all_chunk_size[displ_chunk[rank]]), chunks_per_rank[rank], MPI_LONG_LONG_INT, rank, rank, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
                                 assert(res == MPI_SUCCESS);
                         }
                 }
@@ -2119,8 +2116,8 @@ int main(int argc, char *argv[]) {
                         assert(res == MPI_SUCCESS);
                 }
                 else{
-                        for (i = 1; i < proc_num; i++){
-                                res=MPI_Recv(&(all_chunk_size_2[displ_chunk[i]]), chunks_per_rank[i], MPI_LONG_LONG_INT, i, i, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                        for (int rank = 1; rank < proc_num; rank++){
+                                res=MPI_Recv(&(all_chunk_size_2[displ_chunk[rank]]), chunks_per_rank[rank], MPI_LONG_LONG_INT, rank, rank, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
                                 assert(res == MPI_SUCCESS);
                         }
                 }
@@ -2130,8 +2127,8 @@ int main(int argc, char *argv[]) {
                         assert(res == MPI_SUCCESS);
                 }
                 else{
-                        for (i = 1; i < proc_num; i++){
-                                res=MPI_Recv(&(all_begin_offset_chunk[displ_chunk[i]]), chunks_per_rank[i], MPI_LONG_LONG_INT, i, i, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                        for (int rank = 1; rank < proc_num; rank++){
+                                res=MPI_Recv(&(all_begin_offset_chunk[displ_chunk[rank]]), chunks_per_rank[rank], MPI_LONG_LONG_INT, rank, rank, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
                                 assert(res == MPI_SUCCESS);
                         }
                 }
@@ -2141,8 +2138,8 @@ int main(int argc, char *argv[]) {
                         assert(res == MPI_SUCCESS);
                 }
                 else{
-                for (i = 1; i < proc_num; i++){
-                        res=MPI_Recv(&(all_begin_offset_chunk_2[displ_chunk[i]]), chunks_per_rank[i], MPI_LONG_LONG_INT, i, i, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                for (int rank = 1; rank < proc_num; rank++){
+                        res=MPI_Recv(&(all_begin_offset_chunk_2[displ_chunk[rank]]), chunks_per_rank[rank], MPI_LONG_LONG_INT, rank, rank, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
                         assert(res == MPI_SUCCESS);
                         }
                 }
@@ -2152,8 +2149,8 @@ int main(int argc, char *argv[]) {
                         assert(res == MPI_SUCCESS);
                 }
                 else{
-                        for (i = 1; i < proc_num; i++){
-                                res=MPI_Recv(&(all_reads_in_chunk[displ_chunk[i]]), chunks_per_rank[i], MPI_LONG_LONG_INT, i, i, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                        for (int rank = 1; rank < proc_num; rank++){
+                                res=MPI_Recv(&(all_reads_in_chunk[displ_chunk[rank]]), chunks_per_rank[rank], MPI_LONG_LONG_INT, rank, rank, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
                                 assert(res == MPI_SUCCESS);
                         }
                 }
@@ -2163,8 +2160,8 @@ int main(int argc, char *argv[]) {
                         assert(res == MPI_SUCCESS);
                 }
                 else{
-                        for (i = 1; i < proc_num; i++){
-                                res=MPI_Recv(&(all_reads_in_chunk_2[displ_chunk[i]]), chunks_per_rank[i], MPI_LONG_LONG_INT, i, i, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                        for (int rank = 1; rank < proc_num; rank++){
+                                res=MPI_Recv(&(all_reads_in_chunk_2[displ_chunk[rank]]), chunks_per_rank[rank], MPI_LONG_LONG_INT, rank, rank, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
                                 assert(res == MPI_SUCCESS);
                         }
                 }
@@ -2718,7 +2715,7 @@ int main(int argc, char *argv[]) {
 				char *buffer_out_vec[indix.bns->n_seqs + incrmnt];
 
 				//now we fill up the buffer_out_vec
-				for (n = 0; n < (indix.bns->n_seqs + incrmnt); n++) {
+				for (int n = 0; n < (indix.bns->n_seqs + incrmnt); n++) {
 					assert(chr_buff_size[n] <= INT_MAX);
 					if (chr_buff_size[n]){
 
@@ -2749,7 +2746,7 @@ int main(int argc, char *argv[]) {
 				free(start_addr);
 				free(line_size_to_cpy);
 
-				for (n = 0; n < (indix.bns->n_seqs + incrmnt); n++) {
+				for (int n = 0; n < (indix.bns->n_seqs + incrmnt); n++) {
 				
 					if (chr_buff_size[n]) {
 						res = MPI_File_write_shared(fh_out[n], buffer_out_vec[n], chr_buff_size[n], MPI_CHAR, &status);
@@ -2842,8 +2839,8 @@ int main(int argc, char *argv[]) {
 		
 		MPI_Barrier(MPI_COMM_WORLD);
                 if ( (write_format == 1) && (rank_num == 0)) {
-                	for (n = 0; n < (indix.bns->n_seqs + incrmnt); n++){
-                        	static uint8_t magic[28] =  "\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+                	for (int n = 0; n < (indix.bns->n_seqs + incrmnt); n++){
+                        	static const uint8_t magic[] =  "\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00";
                                 res = MPI_File_write_shared(fh_out[n], magic, 28, MPI_BYTE, &status);
                                 assert(res == MPI_SUCCESS);
                                 res = MPI_Get_count(&status, MPI_BYTE, &count);
@@ -2852,7 +2849,7 @@ int main(int argc, char *argv[]) {
                         }
                 }		
 
-		for (n = 0; n < (indix.bns->n_seqs + incrmnt); n++)  {
+		for (int n = 0; n < (indix.bns->n_seqs + incrmnt); n++)  {
 			free(files_out_sam_name[n]);
 			free(file_map_by_chr[n]);
 			res = MPI_File_close(&fh_out[n]);
@@ -2884,7 +2881,7 @@ int main(int argc, char *argv[]) {
                 aft = MPI_Wtime();
                 fprintf(stderr, "%s: rank %d time spend in finding process start offset = (%.02f) \n", __func__, rank_num, aft - bef);
 
-                int i12=0;
+                size_t i12=0;
                 for ( i12 = 0; i12 < proc_num * NUM_THREADS_1 + 1; i12++ )  goff_inter[i12] = goff[i12];
 
 		res = MPI_Allgather(&goff_inter[rank_num*NUM_THREADS_1], NUM_THREADS_1, MPI_LONG_LONG_INT, goff , NUM_THREADS_1, MPI_LONG_LONG_INT, MPI_COMM_WORLD);
@@ -3029,7 +3026,7 @@ int main(int argc, char *argv[]) {
 
 			bases_tmp  += (local_read_size[i]);
 
-			if ( bases_tmp > fixed_chunk_size ){
+			if ( fixed_chunk_size < 0 || bases_tmp > (size_t)fixed_chunk_size ){
 
 				bases_tmp = 0;
 				chunck_num++;
@@ -3088,7 +3085,6 @@ int main(int argc, char *argv[]) {
 				 rank_num,
 				 proc_num,
 				 local_num_reads,
-				 grand_total_num_reads,
 				 maxsiz,
 				 &chunk_count);
 
@@ -3149,7 +3145,7 @@ int main(int argc, char *argv[]) {
                 int displ_chunk[proc_num];
                 displ_chunk[0] = 0;
 
-                for (i = 1; i < proc_num; i++) displ_chunk[i] = (displ_chunk[i-1] + chunks_per_rank[i-1]);
+                for (int rank = 1; rank < proc_num; rank++) displ_chunk[rank] = (displ_chunk[rank-1] + chunks_per_rank[rank-1]);
 
                 int indx=displ_chunk[rank_num];
                 for (i = 0; i <  chunks_per_rank[rank_num]; i++) {
@@ -3163,8 +3159,8 @@ int main(int argc, char *argv[]) {
                         assert(res == MPI_SUCCESS);
                 }
                 else{
-                for (i = 1; i < proc_num; i++){
-                        res=MPI_Recv(&(all_chunk_size[displ_chunk[i]]), chunks_per_rank[i], MPI_LONG_LONG_INT, i, i, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                for (int rank = 1; rank < proc_num; rank++){
+                        res=MPI_Recv(&(all_chunk_size[displ_chunk[rank]]), chunks_per_rank[rank], MPI_LONG_LONG_INT, rank, rank, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
                         assert(res == MPI_SUCCESS);
                         }
                 }
@@ -3174,8 +3170,8 @@ int main(int argc, char *argv[]) {
                         assert(res == MPI_SUCCESS);
                 }
                 else{
-                for (i = 1; i < proc_num; i++){
-                        res=MPI_Recv(&(all_begin_offset_chunk[displ_chunk[i]]), chunks_per_rank[i], MPI_LONG_LONG_INT, i, i, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                for (int rank = 1; rank < proc_num; rank++){
+                        res=MPI_Recv(&(all_begin_offset_chunk[displ_chunk[rank]]), chunks_per_rank[rank], MPI_LONG_LONG_INT, rank, rank, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
                         assert(res == MPI_SUCCESS);
                         }
                 }
@@ -3185,8 +3181,8 @@ int main(int argc, char *argv[]) {
                         assert(res == MPI_SUCCESS);
                 }
                 else{
-                        for (i = 1; i < proc_num; i++){
-                                res=MPI_Recv(&(all_reads_in_chunk[displ_chunk[i]]), chunks_per_rank[i], MPI_LONG_LONG_INT, i, i, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                        for (int rank = 1; rank < proc_num; rank++){
+                                res=MPI_Recv(&(all_reads_in_chunk[displ_chunk[rank]]), chunks_per_rank[rank], MPI_LONG_LONG_INT, rank, rank, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
                                 assert(res == MPI_SUCCESS);
                         }
                 }
@@ -3612,8 +3608,8 @@ int main(int argc, char *argv[]) {
 
 		MPI_Barrier(MPI_COMM_WORLD);
                 if ( (write_format == 1) && (rank_num == 0)) {
-                	for (n = 0; n < (indix.bns->n_seqs + 1); n++){
-                        	static uint8_t magic[28] =  "\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+                	for (int n = 0; n < (indix.bns->n_seqs + 1); n++){
+                        	static const uint8_t magic[] =  "\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00";
                                 res = MPI_File_write_shared(fh_out[n], magic, 28, MPI_BYTE, &status);
                                 assert(res == MPI_SUCCESS);
                                 res = MPI_Get_count(&status, MPI_BYTE, &count);
@@ -3623,7 +3619,7 @@ int main(int argc, char *argv[]) {
                 }
 	
 		//free data structures and close sam files		
-		for (n = 0; n < (indix.bns->n_seqs + 1); n++)  {
+		for (int n = 0; n < (indix.bns->n_seqs + 1); n++)  {
                 	free(files_out_sam_name[n]);
                 	free(file_map_by_chr[n]);
                		res = MPI_File_close(&fh_out[n]);

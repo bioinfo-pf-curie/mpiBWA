@@ -32,7 +32,7 @@ char* pop_queue(struct queue_root* queue);
 int size_queue(struct queue_root* queue);
 size_t size_to_write_queue(struct queue_root* queue);
 
-void init_goff(size_t *goff, MPI_File mpi_filed, size_t fsize,int numproc,int rank);
+void init_goff(size_t *goff, MPI_File mpi_filed, size_t fsize,int numproc);
 void find_process_starting_offset(size_t *goff, size_t size, char* file_to_read, int proc_num, int rank_num);
 void find_process_starting_offset_mt(size_t *goff, size_t size, char* file_to_read, int proc_num, int rank_num, int nthreads);
 
@@ -44,8 +44,7 @@ void find_reads_size_and_offsets(size_t offset_in_file,
 								size_t *p_total_num_reads,
 								size_t **local_read_offsets,
 								int **local_read_size,
-								size_t **local_read_bytes,
-								int proc_num, int rank_num);
+								size_t **local_read_bytes);
 void find_chunks_info_trim(	size_t *begin_offset_chunk,
 				size_t *begin_offset_chunk_2,
 				size_t *chunk_size,
@@ -62,8 +61,6 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 				int proc_num,
 				size_t local_num_reads,
 				size_t local_num_reads_2,
-				size_t grand_total_num_reads,
-				size_t grand_total_num_reads_2,
 				off_t maxsiz,
 				size_t *chunk_count);
 
@@ -76,12 +73,11 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 			int rank_num,
 			int proc_num,
 			size_t local_num_reads,
-			size_t grand_total_num_reads,
 			off_t maxsiz,
 			size_t *chunk_count);
 
 void map_indexes(char *file_map, int *count, bwaidx_t *indix, int *ignore_alt, MPI_Win *win_shr, char* shared_mem);
-void create_sam_header(char *file_out, bwaidx_t *indix, int *count, char *hdr_line, char *rg_line, char *pg_line, int rank_num);
+void create_sam_header(char *file_out, bwaidx_t *indix, int *count, char *hdr_line, char *rg_line, char *pg_line);
 
 int getChr(char *str, char *chrNames[], int nbchr, char *tmp_chr);
 void create_sam_header_by_chr_file(char *file_out[], 
@@ -100,7 +96,7 @@ void *find_reads_size_and_offsets_mt(void *thread_arg);
 void *copy_buffer_write_thr(void *thread_arg);
 void compute_buffer_size_thr(void *thread_arg);
 void create_bam_header(char *file_out, bwaidx_t *indix, int *count, 
-			char *hdr_line, char *rg_line, char *pg_line,int rank_num, int compression_level);
+			char *hdr_line, char *rg_line, char *pg_line, int compression_level);
 void create_bam_header_by_chr_file(char *file_out[], bwaidx_t *indix, int *count, 
 				   char *hdr_line, char *rg_line, char *pg_line, int rank_num, int compression_level, int dofixmate);
 void *copy_buffer_thr(void *thread_arg);

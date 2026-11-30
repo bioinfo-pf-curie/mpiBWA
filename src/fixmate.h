@@ -85,7 +85,7 @@ typedef struct readInfo {
 
 } readInfo;
 
-int fixmate( int rank, bseq1_t *seqs_1, bseq1_t *seqs_2, int *read_num_1, int *read_num_2, bwaidx_t *indix );
+int fixmate( bseq1_t *seqs_1, bseq1_t *seqs_2, int *read_num_1, int *read_num_2, bwaidx_t *indix );
 int readParsing (char *sam_buff, readInfo *read, bwaidx_t *indix);
 int getTokenTab(char **offset, char **tokenTab);
 int sync_mq_mc(readInfo *src, readInfo *dest);
@@ -95,6 +95,5 @@ int sam_write_unmapped_and_munmapped(readInfo *read, char **final_buffer, bwaidx
 int sam_write_supp_and_secondary(readInfo *read, char **final_buffer, bwaidx_t *indix);
 int sam_write_mate_unmapped(readInfo *read, char **final_buffer, bwaidx_t *indix);
 int sam_write(readInfo *read, char **final_buffer, bwaidx_t *indix);
-
 
 
