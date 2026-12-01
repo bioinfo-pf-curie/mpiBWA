@@ -22,6 +22,10 @@ for test in gather reduce bcast transfer window; do
         "$MPIBWA_TEST_BUILDDIR/tests/test-$test"
 done
 
+printf '0123456789abcdefghijklmnopqrstuvwxyz' > "$work/read-input"
+timeout "${MPIBWA_TEST_TIMEOUT:-180}" "${MPIEXEC:-mpirun}" -n 4 \
+    "$MPIBWA_TEST_BUILDDIR/tests/test-pread" "$work/read-input"
+
 # These tests must abort for the expected reason, not just fail for any reason.
 if timeout "${MPIBWA_TEST_TIMEOUT:-180}" "${MPIEXEC:-mpirun}" -n 4 \
     "$MPIBWA_TEST_BUILDDIR/tests/test-reduce" overflow > "$work/overflow.log" 2>&1; then

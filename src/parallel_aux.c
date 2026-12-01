@@ -2895,22 +2895,31 @@ void *pread_fastq_chunck(void *thread_arg ){
     MPI_Status status;
     int res, count;
 
-    size_t size2read = total_size / (size_t)num_thread;
-    size_t rest      = total_size % (size_t)size2read;
+    if (num_thread <= 0 || thread_id < 0 || thread_id >= num_thread) {
+        fprintf(stderr, "invalid FASTQ read thread partition\n");
+        MPI_Abort(MPI_COMM_WORLD, 1);
+    }
+    size_t quotient = total_size / (size_t)num_thread;
+    size_t remainder = total_size % (size_t)num_thread;
+    size_t offset_in_buffer = (size_t)thread_id * quotient +
+                              min((size_t)thread_id, remainder);
+    size_t size2read = quotient + ((size_t)thread_id < remainder);
+    size_t bytes_read = 0;
 
-    //size_t offset_th_read   = begin_offset + (thread_id)*size2read;
-    size_t offset_in_buffer = (thread_id)*size2read;
-
-    size_t offset_thr = begin_offset + (thread_id)*size2read;
-    
-    if (thread_id == (num_thread - 1)) size2read +=rest;
-   
-    //pread(fd, buffer + offset_in_buffer, size2read, offset_thr);
-    res = MPI_File_read_at(fd, offset_thr, buffer + offset_in_buffer, size2read, MPI_CHAR, &status);      
-    assert(res == MPI_SUCCESS);
-    res = MPI_Get_count(&status, MPI_CHAR, &count);
-    assert(res == MPI_SUCCESS);
-    assert(count == (int)size2read);
+    while (bytes_read < size2read) {
+        size_t remaining = size2read - bytes_read;
+        int batch = remaining > INT_MAX ? INT_MAX : (int)remaining;
+        res = MPI_File_read_at(fd, (MPI_Offset)(begin_offset + offset_in_buffer + bytes_read),
+                               buffer + offset_in_buffer + bytes_read, batch, MPI_CHAR, &status);
+        assert(res == MPI_SUCCESS);
+        res = MPI_Get_count(&status, MPI_CHAR, &count);
+        assert(res == MPI_SUCCESS);
+        if (count != batch) {
+            fprintf(stderr, "unexpected short FASTQ read\n");
+            MPI_Abort(MPI_COMM_WORLD, 1);
+        }
+        bytes_read += (size_t)count;
+    }
     return 0;
 }
 /*

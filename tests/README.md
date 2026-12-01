@@ -21,7 +21,8 @@ version; different BWA versions can legitimately produce different alignments.
 `make check` additionally runs focused MPI helper tests with four ranks. These
 exercise gathers, reductions (including overflow), broadcasts, point-to-point
 transfers, chunk-window claims, and rejection of an empty shared index. They
-require `mpirun` but do not require BWA.
+also exercise FASTQ read partitions with multiple threads, including inputs
+shorter than the thread count. They require `mpirun` but do not require BWA.
 Comparisons ignore SAM headers and record order. The fixmate
 check compares mpiBWAByChr output from one and multiple ranks because BWA-MEM
 does not provide mpiBWA's `-f` option. Two additional small-input checks use
