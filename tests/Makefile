@@ -42,6 +42,13 @@ $(WORK)/bwa-xb.norm: $(WORK)/index.ok
 	awk -f "$(NORMALIZE)" "$(WORK)/bwa-xb.sam" | sort > "$@"
 	grep -q 'XB:Z:' "$(WORK)/bwa-xb.sam"
 
+# Match chunking when checking shared-memory mode: changing chunk size can
+# change BWA's choice among equally scoring alignments.
+$(WORK)/bwa-core-multichunk.norm: $(WORK)/index.ok
+	mkdir -p "$(WORK)/core-multichunk"
+	timeout "$(MPIBWA_TEST_TIMEOUT)" "$(MPIEXEC)" -n 1 "$(MPIBWA)" mem -t "$(MPIBWA_TEST_THREADS)" -z core -K 50000 -o "$(WORK)/core-multichunk/output" "$(REF)" "$(R1)" > "$(WORK)/core-multichunk.log" 2>&1
+	awk -f "$(NORMALIZE)" "$(WORK)/core-multichunk/output.sam" | sort > "$@"
+
 # $(1) label, $(2) program, $(3) inputs, $(4) flags, $(5) reference,
 # $(6) output files, $(7) ranks, $(8) threads.
 define CASE
@@ -67,6 +74,9 @@ $(eval $(call CASE,chr-single-bgzf,$(BYCHR),"$(R1)",-g,single,"$(WORK)/chr-singl
 $(eval $(call CASE,chr-single-sam,$(BYCHR),"$(R1)",,single,"$(WORK)/chr-single-sam/chr1.sam" "$(WORK)/chr-single-sam/unmapped.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,mpi-single-sam,$(MPIBWA),"$(R1)",,single,"$(WORK)/mpi-single-sam/output.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,mpi-single-bgzf,$(MPIBWA),"$(R1)",-g,single,"$(WORK)/mpi-single-bgzf/output.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
+# Force several chunks so multiple ranks access the shared index concurrently.
+$(eval $(call CASE,mpi-shared-multichunk,$(MPIBWA),"$(R1)",-z shared -K 50000,core-multichunk,"$(WORK)/mpi-shared-multichunk/output.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
+$(eval $(call CASE,chr-shared-multichunk,$(BYCHR),"$(R1)",-z shared -K 50000,core-multichunk,"$(WORK)/chr-shared-multichunk/chr1.sam" "$(WORK)/chr-shared-multichunk/unmapped.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,mpi-tiny,$(MPIBWA),"$(TINY)",-g,tiny,"$(WORK)/mpi-tiny/output.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,chr-tiny,$(BYCHR),"$(TINY)",-g,tiny,"$(WORK)/chr-tiny/chr1.gz" "$(WORK)/chr-tiny/unmapped.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,stress-mpi,$(MPIBWA),"$(TINY)",-g,tiny,"$(WORK)/stress-mpi/output.gz",1,16))

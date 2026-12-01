@@ -3,6 +3,9 @@
 The suite uses the bundled example reference and FASTQ files and compares
 mpiBWA's alignment records with original BWA-MEM. It exercises paired-end,
 trimmed, single-end, SAM, BGZF, small-input, and fixmate paths.
+It also runs both binaries with shared index memory and multiple chunks,
+comparing their alignments with a one-rank mpiBWA run using the same chunk
+size. Chunk size can affect tie-breaking between equally scoring alignments.
 
 Prerequisites: GNU Make, Bash, `awk`, `sort`, `gzip`, `timeout`, MPI
 (`mpirun`), and original BWA 0.7.19 (`bwa`) available on `PATH`. Run from the build
@@ -15,6 +18,10 @@ make test
 `make check` also runs the suite. If `bwa` or `mpirun` is missing, Automake
 reports the suite as skipped. Use the BWA version appropriate for your mpiBWA
 version; different BWA versions can legitimately produce different alignments.
+`make check` additionally runs focused MPI helper tests with four ranks. These
+exercise gathers, reductions (including overflow), broadcasts, point-to-point
+transfers, chunk-window claims, and rejection of an empty shared index. They
+require `mpirun` but do not require BWA.
 Comparisons ignore SAM headers and record order. The fixmate
 check compares mpiBWAByChr output from one and multiple ranks because BWA-MEM
 does not provide mpiBWA's `-f` option. Two additional small-input checks use

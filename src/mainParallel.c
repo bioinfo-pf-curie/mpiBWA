@@ -732,14 +732,12 @@ int main(int argc, char *argv[]) {
         init_queue(queue);    
 
 	//we create a RMA window to hold index chunk
-	MPI_Win win = NULL;
-	uint64_t *index_chunk = NULL;
-	uint64_t incr = 1;
+	MPI_Win win = MPI_WIN_NULL;
 	uint64_t u1 = 0;
 	int rank_target=0;
 
 	if ( proc_num > 1) 
-            MPI_Win_allocate(sizeof(uint64_t),  1, MPI_INFO_NULL, MPI_COMM_WORLD, &index_chunk, &win);
+            do { res = mpi_chunk_window_create(&win, rank_target, MPI_COMM_WORLD); assert(res == MPI_SUCCESS); } while (0);
                 
 
 	if ( (file_r1 != NULL && file_r2 != NULL  && (stat_r1.st_size == stat_r2.st_size)))  {
@@ -811,7 +809,7 @@ int main(int argc, char *argv[]) {
 
 		//now we exchange the goff buffer between all proc
 		//rank 0 gather the vector
-		res = MPI_Allgather(&goff_inter[rank_num*NUM_THREADS_1], NUM_THREADS_1, MPI_LONG_LONG_INT, goff , NUM_THREADS_1, MPI_LONG_LONG_INT, MPI_COMM_WORLD);
+		res = mpi_allgather_size_t(&goff_inter[rank_num*NUM_THREADS_1], NUM_THREADS_1, goff, MPI_COMM_WORLD);
 		assert(res == MPI_SUCCESS);
 
 		MPI_Barrier(MPI_COMM_WORLD);
@@ -921,13 +919,13 @@ int main(int argc, char *argv[]) {
 			
 		if (goff) free(goff);
 	
-		res = MPI_Reduce(&total_num_reads, &grand_total_num_reads, 1,MPI_LONG_LONG_INT, MPI_SUM, 0,MPI_COMM_WORLD);
+		res = mpi_sum_size_t(&total_num_reads, &grand_total_num_reads, 0, 0, MPI_COMM_WORLD);
 		assert ( res == MPI_SUCCESS);	
-		res = MPI_Bcast(&grand_total_num_reads, 1, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
+		res = mpi_bcast_size_t(&grand_total_num_reads, 1, 0, MPI_COMM_WORLD);
 		assert ( res == MPI_SUCCESS);	
 
 		size_t num_reads_by_proc[proc_num];
-		res = MPI_Allgather(&total_num_reads, 1, MPI_LONG_LONG_INT, num_reads_by_proc, 1, MPI_LONG_LONG_INT, MPI_COMM_WORLD);
+		res = mpi_allgather_size_t(&total_num_reads, 1, num_reads_by_proc, MPI_COMM_WORLD);
 		//we dispatch the previous result
 	
 		if ( rank_num == 0 || rank_num ==1 )
@@ -993,13 +991,13 @@ int main(int argc, char *argv[]) {
 		bef = MPI_Wtime();	
 		//we get all_chunk_size, all_begin_offset_chunk, all_reads_in_chunk
 		size_t total_chunks = 0;
-		res = MPI_Reduce(&chunk_count, &total_chunks, 1, MPI_LONG_LONG_INT, MPI_SUM, 0, MPI_COMM_WORLD);
+		res = mpi_sum_size_t(&chunk_count, &total_chunks, 0, 0, MPI_COMM_WORLD);
 		assert ( res == MPI_SUCCESS);
-		res = MPI_Bcast(&total_chunks, 1, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
+		res = mpi_bcast_size_t(&total_chunks, 1, 0, MPI_COMM_WORLD);
 		assert ( res == MPI_SUCCESS);
 		
 		size_t chunks_per_rank[proc_num];
-        	res = MPI_Allgather(&chunk_count, 1, MPI_LONG_LONG_INT, chunks_per_rank, 1, MPI_LONG_LONG_INT, MPI_COMM_WORLD);
+		res = mpi_allgather_size_t(&chunk_count, 1, chunks_per_rank, MPI_COMM_WORLD);
 
 		all_begin_offset_chunk = malloc(total_chunks * sizeof(size_t));
         	all_begin_offset_chunk[0]=0;
@@ -1022,40 +1020,40 @@ int main(int argc, char *argv[]) {
         	}
 
         	if (rank_num > 0){
-            	res=MPI_Send(chunk_size, chunks_per_rank[rank_num], MPI_LONG_LONG_INT, 0, rank_num, MPI_COMM_WORLD);
+                res=mpi_transfer_size_t(chunk_size, chunks_per_rank[rank_num], 0, rank_num, 1, MPI_COMM_WORLD);
             	assert(res == MPI_SUCCESS);
             	}
         	else{
             	for (i = 1; i < proc_num; i++){
-                	res=MPI_Recv(&(all_chunk_size[displ_chunk[i]]), chunks_per_rank[i], MPI_LONG_LONG_INT, i, i, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                        res=mpi_transfer_size_t(&(all_chunk_size[displ_chunk[i]]), chunks_per_rank[i], i, i, 0, MPI_COMM_WORLD);
                 	assert(res == MPI_SUCCESS);
             	}
         	}
 
         	if (rank_num > 0){
-            		res=MPI_Send(begin_offset_chunk, chunks_per_rank[rank_num], MPI_LONG_LONG_INT, 0, rank_num, MPI_COMM_WORLD);
+                        res=mpi_transfer_size_t(begin_offset_chunk, chunks_per_rank[rank_num], 0, rank_num, 1, MPI_COMM_WORLD);
             		assert(res == MPI_SUCCESS);
             	}
         	else{
             	for (i = 1; i < proc_num; i++){
-                	res=MPI_Recv(&(all_begin_offset_chunk[displ_chunk[i]]), chunks_per_rank[i], MPI_LONG_LONG_INT, i, i, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                        res=mpi_transfer_size_t(&(all_begin_offset_chunk[displ_chunk[i]]), chunks_per_rank[i], i, i, 0, MPI_COMM_WORLD);
                 	assert(res == MPI_SUCCESS);
             		}
         	}
 		if (rank_num > 0){
-            		res=MPI_Send(reads_in_chunk, chunks_per_rank[rank_num], MPI_LONG_LONG_INT, 0, rank_num, MPI_COMM_WORLD);
+                        res=mpi_transfer_size_t(reads_in_chunk, chunks_per_rank[rank_num], 0, rank_num, 1, MPI_COMM_WORLD);
             		assert(res == MPI_SUCCESS);
             	}
         	else{
             	for (i = 1; i < proc_num; i++){
-                	res=MPI_Recv(&(all_reads_in_chunk[displ_chunk[i]]), chunks_per_rank[i], MPI_LONG_LONG_INT, i, i, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                        res=mpi_transfer_size_t(&(all_reads_in_chunk[displ_chunk[i]]), chunks_per_rank[i], i, i, 0, MPI_COMM_WORLD);
                 	assert(res == MPI_SUCCESS);
             		}
         	}
 
-        	res=MPI_Bcast(all_chunk_size, total_chunks, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
-        	res=MPI_Bcast(all_reads_in_chunk, total_chunks, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
-        	res=MPI_Bcast(all_begin_offset_chunk, total_chunks, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
+		res=mpi_bcast_size_t(all_chunk_size, total_chunks, 0, MPI_COMM_WORLD);
+		res=mpi_bcast_size_t(all_reads_in_chunk, total_chunks, 0, MPI_COMM_WORLD);
+		res=mpi_bcast_size_t(all_begin_offset_chunk, total_chunks, 0, MPI_COMM_WORLD);
 
         	assert(res == MPI_SUCCESS);
 
@@ -1124,14 +1122,8 @@ int main(int argc, char *argv[]) {
 		if (proc_num > 1){
 			bef = MPI_Wtime();
 		
-			MPI_Win_lock(MPI_LOCK_EXCLUSIVE, rank_target, 0, win);		
-			MPI_Request req;
-        		MPI_Rget(&index_chunk, 1, MPI_UINT64_T, rank_target, 0, 1, MPI_UINT64_T, win, &req);
-        		MPI_Wait(&req, MPI_STATUS_IGNORE);
-			u1 = (uint64_t)index_chunk;
-			MPI_Fetch_and_op(&incr, &index_chunk, MPI_UINT64_T, rank_target, 0, MPI_SUM, win);
-        		MPI_Win_flush(rank_target, win);
-        		MPI_Win_unlock(rank_target, win);
+                        res = mpi_claim_chunk(win, rank_target, &u1);
+				assert(res == MPI_SUCCESS);
 				
 			aft = MPI_Wtime();
 			fprintf(stderr, "rank %d ::: initial u1 = %zu :: time %.02f \n",rank_num, u1, aft-bef);
@@ -1492,14 +1484,8 @@ int main(int argc, char *argv[]) {
 			if ( proc_num > 1){
 				bef = MPI_Wtime();
 			
-				MPI_Win_lock(MPI_LOCK_EXCLUSIVE, rank_target, 0, win);
-				MPI_Request req;
-				MPI_Rget(&index_chunk, 1, MPI_UINT64_T, rank_target, 0, 1, MPI_UINT64_T, win, &req);
-				MPI_Wait(&req, MPI_STATUS_IGNORE);
-				u1 = (uint64_t)index_chunk;
-				MPI_Fetch_and_op(&incr,&index_chunk, MPI_UINT64_T, rank_target, 0, MPI_SUM, win);
-				MPI_Win_flush(rank_target, win);
-				MPI_Win_unlock(rank_target, win);
+                                res = mpi_claim_chunk(win, rank_target, &u1);
+				assert(res == MPI_SUCCESS);
 							
 				aft = MPI_Wtime();
 				fprintf(stderr, "rank %d ::: update u1 = %zu :: time %.02f \n",rank_num, u1, aft-bef);
@@ -1563,7 +1549,7 @@ int main(int argc, char *argv[]) {
 			goff_inter[i12] = goff[i12];
 		}
 
-		res = MPI_Allgather(&goff_inter[rank_num*NUM_THREADS_1], NUM_THREADS_1, MPI_LONG_LONG_INT, goff , NUM_THREADS_1, MPI_LONG_LONG_INT, MPI_COMM_WORLD);
+		res = mpi_allgather_size_t(&goff_inter[rank_num*NUM_THREADS_1], NUM_THREADS_1, goff, MPI_COMM_WORLD);
 		assert(res == MPI_SUCCESS);
 	
 		free(goff_inter);
@@ -1696,7 +1682,7 @@ int main(int argc, char *argv[]) {
                         goff_inter_2[i12] = goff2[i12];
                 }
 
-                res = MPI_Allgather(&goff_inter_2[rank_num*NUM_THREADS_1], NUM_THREADS_1, MPI_LONG_LONG_INT, goff2 , NUM_THREADS_1, MPI_LONG_LONG_INT, MPI_COMM_WORLD);
+                res = mpi_allgather_size_t(&goff_inter_2[rank_num*NUM_THREADS_1], NUM_THREADS_1, goff2, MPI_COMM_WORLD);
                 assert(res == MPI_SUCCESS);
 
 		free(goff_inter_2);
@@ -1801,10 +1787,10 @@ int main(int argc, char *argv[]) {
 
 		if (goff2) free (goff2);
 
-		res = MPI_Reduce(&total_num_reads, &grand_total_num_reads, 1, MPI_LONG_LONG_INT, MPI_SUM, 0,MPI_COMM_WORLD);
+		res = mpi_sum_size_t(&total_num_reads, &grand_total_num_reads, 0, 0, MPI_COMM_WORLD);
                 assert ( res == MPI_SUCCESS);
                 
-		res = MPI_Bcast(&grand_total_num_reads, 1, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
+		res = mpi_bcast_size_t(&grand_total_num_reads, 1, 0, MPI_COMM_WORLD);
                 assert ( res == MPI_SUCCESS);
 
                 //we dispatch the previous result
@@ -1812,10 +1798,10 @@ int main(int argc, char *argv[]) {
                         fprintf(stderr, "rank %d ::: total_num_reads file 1 = %zu \n", rank_num, grand_total_num_reads);
 		
 
-		res = MPI_Reduce(&total_num_reads_2, &grand_total_num_reads_2, 1, MPI_LONG_LONG_INT, MPI_SUM, 0,MPI_COMM_WORLD);
+		res = mpi_sum_size_t(&total_num_reads_2, &grand_total_num_reads_2, 0, 0, MPI_COMM_WORLD);
                 assert ( res == MPI_SUCCESS);
 
-                res = MPI_Bcast(&grand_total_num_reads_2, 1, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
+                res = mpi_bcast_size_t(&grand_total_num_reads_2, 1, 0, MPI_COMM_WORLD);
                 assert ( res == MPI_SUCCESS);
 
                 //we dispatch the previous result
@@ -1949,19 +1935,19 @@ int main(int argc, char *argv[]) {
 		fprintf(stderr, "rank %d ::: after find_chunks_info ::: num_reads_1 = %zu \n", rank_num, num_reads_1);
 		fprintf(stderr, "rank %d ::: after find_chunks_info ::: num_reads_2 = %zu \n", rank_num, num_reads_2);
 
-		res = MPI_Reduce(&num_reads_1, &total_num_reads_v1, 1, MPI_LONG_LONG_INT, MPI_SUM, 0, MPI_COMM_WORLD);
+		res = mpi_sum_size_t(&num_reads_1, &total_num_reads_v1, 0, 0, MPI_COMM_WORLD);
 		assert ( res == MPI_SUCCESS);
 
-		res = MPI_Bcast(&total_num_reads_v1, 1, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
+		res = mpi_bcast_size_t(&total_num_reads_v1, 1, 0, MPI_COMM_WORLD);
 		assert ( res == MPI_SUCCESS);
 
 		if ( rank_num == 0 || rank_num ==1 )
 			fprintf(stderr, "rank %d ::: after find_chunks_info ::: total_num_reads forward = %zu \n", rank_num, total_num_reads_v1);
 
-		res = MPI_Reduce(&num_reads_2, &total_num_reads_v2, 1, MPI_LONG_LONG_INT, MPI_SUM, 0, MPI_COMM_WORLD);
+		res = mpi_sum_size_t(&num_reads_2, &total_num_reads_v2, 0, 0, MPI_COMM_WORLD);
 		assert ( res == MPI_SUCCESS);
 
-		res = MPI_Bcast(&total_num_reads_v2, 1, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
+		res = mpi_bcast_size_t(&total_num_reads_v2, 1, 0, MPI_COMM_WORLD);
 		assert ( res == MPI_SUCCESS);
 
 		if ( rank_num == 0 || rank_num ==1 )
@@ -1978,13 +1964,13 @@ int main(int argc, char *argv[]) {
 		//fprintf(stderr,"rank %d ::: reads in chunk %zu, %zu\n", rank_num, reads_in_chunk[0], reads_in_chunk_2[0]);
 
 		size_t total_chunks = 0;
-        	res = MPI_Reduce(&chunk_count, &total_chunks, 1, MPI_LONG_LONG_INT, MPI_SUM, 0, MPI_COMM_WORLD);
+		res = mpi_sum_size_t(&chunk_count, &total_chunks, 0, 0, MPI_COMM_WORLD);
         	assert ( res == MPI_SUCCESS);
-        	res = MPI_Bcast(&total_chunks, 1, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
+		res = mpi_bcast_size_t(&total_chunks, 1, 0, MPI_COMM_WORLD);
         	assert ( res == MPI_SUCCESS);
 
 		size_t chunks_per_rank[proc_num];
-        	res = MPI_Allgather(&chunk_count, 1, MPI_LONG_LONG_INT, chunks_per_rank, 1, MPI_LONG_LONG_INT, MPI_COMM_WORLD);
+		res = mpi_allgather_size_t(&chunk_count, 1, chunks_per_rank, MPI_COMM_WORLD);
 
         	all_begin_offset_chunk = malloc(total_chunks * sizeof(size_t));
         	all_begin_offset_chunk[0]=0;
@@ -2017,77 +2003,77 @@ int main(int argc, char *argv[]) {
         	}
 
 		if (rank_num > 0){
-            		res=MPI_Send(chunk_size, chunks_per_rank[rank_num], MPI_LONG_LONG_INT, 0, rank_num, MPI_COMM_WORLD);
+                        res=mpi_transfer_size_t(chunk_size, chunks_per_rank[rank_num], 0, rank_num, 1, MPI_COMM_WORLD);
             		assert(res == MPI_SUCCESS);
             	}
         	else{
             		for (int rank = 1; rank < proc_num; rank++){
-                		res=MPI_Recv(&(all_chunk_size[displ_chunk[rank]]), chunks_per_rank[rank], MPI_LONG_LONG_INT, rank, rank, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                                res=mpi_transfer_size_t(&(all_chunk_size[displ_chunk[rank]]), chunks_per_rank[rank], rank, rank, 0, MPI_COMM_WORLD);
                 		assert(res == MPI_SUCCESS);
             		}
         	}
 
         	if (rank_num > 0){
-            		res=MPI_Send(chunk_size_2, chunks_per_rank[rank_num], MPI_LONG_LONG_INT, 0, rank_num, MPI_COMM_WORLD);
+                        res=mpi_transfer_size_t(chunk_size_2, chunks_per_rank[rank_num], 0, rank_num, 1, MPI_COMM_WORLD);
             		assert(res == MPI_SUCCESS);
             	}
         	else{
             		for (int rank = 1; rank < proc_num; rank++){
-                		res=MPI_Recv(&(all_chunk_size_2[displ_chunk[rank]]), chunks_per_rank[rank], MPI_LONG_LONG_INT, rank, rank, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                                res=mpi_transfer_size_t(&(all_chunk_size_2[displ_chunk[rank]]), chunks_per_rank[rank], rank, rank, 0, MPI_COMM_WORLD);
                 		assert(res == MPI_SUCCESS);
             		}
         	}
 
         	if (rank_num > 0){
-            		res=MPI_Send(begin_offset_chunk, chunks_per_rank[rank_num], MPI_LONG_LONG_INT, 0, rank_num, MPI_COMM_WORLD);
+                        res=mpi_transfer_size_t(begin_offset_chunk, chunks_per_rank[rank_num], 0, rank_num, 1, MPI_COMM_WORLD);
             		assert(res == MPI_SUCCESS);
             	}
         	else{
             		for (int rank = 1; rank < proc_num; rank++){
-                		res=MPI_Recv(&(all_begin_offset_chunk[displ_chunk[rank]]), chunks_per_rank[rank], MPI_LONG_LONG_INT, rank, rank, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                                res=mpi_transfer_size_t(&(all_begin_offset_chunk[displ_chunk[rank]]), chunks_per_rank[rank], rank, rank, 0, MPI_COMM_WORLD);
                 		assert(res == MPI_SUCCESS);
             		}
         	}
 		if (rank_num > 0){
-            		res=MPI_Send(begin_offset_chunk_2, chunks_per_rank[rank_num], MPI_LONG_LONG_INT, 0, rank_num, MPI_COMM_WORLD);
+                        res=mpi_transfer_size_t(begin_offset_chunk_2, chunks_per_rank[rank_num], 0, rank_num, 1, MPI_COMM_WORLD);
             		assert(res == MPI_SUCCESS);
             	}
         	else{
             	for (int rank = 1; rank < proc_num; rank++){
-                	res=MPI_Recv(&(all_begin_offset_chunk_2[displ_chunk[rank]]), chunks_per_rank[rank], MPI_LONG_LONG_INT, rank, rank, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                        res=mpi_transfer_size_t(&(all_begin_offset_chunk_2[displ_chunk[rank]]), chunks_per_rank[rank], rank, rank, 0, MPI_COMM_WORLD);
                 	assert(res == MPI_SUCCESS);
             		}
         	}
 
         	if (rank_num > 0){
-            		res=MPI_Send(reads_in_chunk, chunks_per_rank[rank_num], MPI_LONG_LONG_INT, 0, rank_num, MPI_COMM_WORLD);
+                        res=mpi_transfer_size_t(reads_in_chunk, chunks_per_rank[rank_num], 0, rank_num, 1, MPI_COMM_WORLD);
            	 	assert(res == MPI_SUCCESS);
             	}
         	else{
             		for (int rank = 1; rank < proc_num; rank++){
-                		res=MPI_Recv(&(all_reads_in_chunk[displ_chunk[rank]]), chunks_per_rank[rank], MPI_LONG_LONG_INT, rank, rank, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                                res=mpi_transfer_size_t(&(all_reads_in_chunk[displ_chunk[rank]]), chunks_per_rank[rank], rank, rank, 0, MPI_COMM_WORLD);
                 		assert(res == MPI_SUCCESS);
             		}
         	}
 
         	if (rank_num > 0){
-            		res=MPI_Send(reads_in_chunk_2, chunks_per_rank[rank_num], MPI_LONG_LONG_INT, 0, rank_num, MPI_COMM_WORLD);
+                        res=mpi_transfer_size_t(reads_in_chunk_2, chunks_per_rank[rank_num], 0, rank_num, 1, MPI_COMM_WORLD);
             		assert(res == MPI_SUCCESS);
             	}
         	else{
             		for (int rank = 1; rank < proc_num; rank++){
-                		res=MPI_Recv(&(all_reads_in_chunk_2[displ_chunk[rank]]), chunks_per_rank[rank], MPI_LONG_LONG_INT, rank, rank, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                                res=mpi_transfer_size_t(&(all_reads_in_chunk_2[displ_chunk[rank]]), chunks_per_rank[rank], rank, rank, 0, MPI_COMM_WORLD);
                 		assert(res == MPI_SUCCESS);
             		}
         	}
 
-        	res=MPI_Bcast(all_chunk_size, total_chunks, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
-        	res=MPI_Bcast(all_reads_in_chunk, total_chunks, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
-        	res=MPI_Bcast(all_begin_offset_chunk, total_chunks, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
+		res=mpi_bcast_size_t(all_chunk_size, total_chunks, 0, MPI_COMM_WORLD);
+		res=mpi_bcast_size_t(all_reads_in_chunk, total_chunks, 0, MPI_COMM_WORLD);
+		res=mpi_bcast_size_t(all_begin_offset_chunk, total_chunks, 0, MPI_COMM_WORLD);
 
-        	res=MPI_Bcast(all_chunk_size_2, total_chunks, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
-        	res=MPI_Bcast(all_reads_in_chunk_2, total_chunks, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
-        	res=MPI_Bcast(all_begin_offset_chunk_2, total_chunks, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
+		res=mpi_bcast_size_t(all_chunk_size_2, total_chunks, 0, MPI_COMM_WORLD);
+		res=mpi_bcast_size_t(all_reads_in_chunk_2, total_chunks, 0, MPI_COMM_WORLD);
+		res=mpi_bcast_size_t(all_begin_offset_chunk_2, total_chunks, 0, MPI_COMM_WORLD);
 
         	assert(res == MPI_SUCCESS);
 
@@ -2147,14 +2133,8 @@ int main(int argc, char *argv[]) {
 		bef = MPI_Wtime();
                 if (proc_num > 1 ){
 			bef = MPI_Wtime();
-                        MPI_Win_lock(MPI_LOCK_EXCLUSIVE, rank_target, 0, win);
-                        MPI_Request req;
-                        MPI_Rget(&index_chunk, 1, MPI_UINT64_T, rank_target, 0, 1, MPI_UINT64_T, win, &req);
-                        MPI_Wait(&req, MPI_STATUS_IGNORE);
-                        u1 = (uint64_t)index_chunk;
-                        MPI_Fetch_and_op(&incr, &index_chunk, MPI_UINT64_T, rank_target, 0, MPI_SUM, win);
-                        MPI_Win_flush(rank_target, win);
-                        MPI_Win_unlock(rank_target, win);
+                        res = mpi_claim_chunk(win, rank_target, &u1);
+				assert(res == MPI_SUCCESS);
 			aft = MPI_Wtime();
 	                fprintf(stderr, "rank %d ::: initial u1 = %zu :: time %.02f \n",rank_num, u1, aft-bef);
                 }
@@ -2534,14 +2514,8 @@ int main(int argc, char *argv[]) {
             			fprintf(stderr, "%s: wrote results (%.02f)\n", __func__, aft - bef);
 				bef = MPI_Wtime();
                         
-                        	MPI_Win_lock(MPI_LOCK_EXCLUSIVE, rank_target, 0, win);
-                        	MPI_Request req;
-                        	MPI_Rget(&index_chunk, 1, MPI_UINT64_T, rank_target, 0, 1, MPI_UINT64_T, win, &req);
-                        	MPI_Wait(&req, MPI_STATUS_IGNORE);
-                        	u1 = (uint64_t)index_chunk;
-                        	MPI_Fetch_and_op(&incr,&index_chunk, MPI_UINT64_T, rank_target, 0, MPI_SUM, win);
-                        	MPI_Win_flush(rank_target, win);
-                        	MPI_Win_unlock(rank_target, win);
+                                res = mpi_claim_chunk(win, rank_target, &u1);
+				assert(res == MPI_SUCCESS);
                     
                         	aft = MPI_Wtime();
 				fprintf(stderr, "rank %d ::: update u1 = %zu :: time %.02f \n",rank_num, u1, aft-bef);
@@ -2611,7 +2585,7 @@ int main(int argc, char *argv[]) {
 		//rank 0 gather the vector
 		//size_t goff_inter 	= goff[rank_num]; //avoid memcpy overlap
 				
-		res = MPI_Allgather(&goff_inter[rank_num*NUM_THREADS_1], NUM_THREADS_1, MPI_LONG_LONG_INT, goff , NUM_THREADS_1, MPI_LONG_LONG_INT, MPI_COMM_WORLD);
+		res = mpi_allgather_size_t(&goff_inter[rank_num*NUM_THREADS_1], NUM_THREADS_1, goff, MPI_COMM_WORLD);
 		assert(res == MPI_SUCCESS);
 	
 		free(goff_inter);
@@ -2725,10 +2699,10 @@ int main(int argc, char *argv[]) {
 		if (goff) free(goff);
 
 		//communications about the first file 
-		res = MPI_Reduce(&total_num_reads, &grand_total_num_reads, 1, MPI_LONG_LONG_INT, MPI_SUM, 0,MPI_COMM_WORLD);
+		res = mpi_sum_size_t(&total_num_reads, &grand_total_num_reads, 0, 0, MPI_COMM_WORLD);
 		assert ( res == MPI_SUCCESS);	
 
-		res = MPI_Bcast(&grand_total_num_reads, 1, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
+		res = mpi_bcast_size_t(&grand_total_num_reads, 1, 0, MPI_COMM_WORLD);
 		assert ( res == MPI_SUCCESS);	
 
 		//we dispatch the previous result
@@ -2836,10 +2810,10 @@ int main(int argc, char *argv[]) {
 
 		fprintf(stderr, "rank %d ::: after find_chunks_info ::: num_reads_1 = %zu \n", rank_num, num_reads_1);
 		
-		res = MPI_Reduce(&num_reads_1, &total_num_reads_v1, 1, MPI_LONG_LONG_INT, MPI_SUM, 0, MPI_COMM_WORLD);
+		res = mpi_sum_size_t(&num_reads_1, &total_num_reads_v1, 0, 0, MPI_COMM_WORLD);
 		assert ( res == MPI_SUCCESS);
 
-		res = MPI_Bcast(&total_num_reads_v1, 1, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
+		res = mpi_bcast_size_t(&total_num_reads_v1, 1, 0, MPI_COMM_WORLD);
 		assert ( res == MPI_SUCCESS);
 
 		if ( rank_num == 0 || rank_num ==1 )
@@ -2854,13 +2828,13 @@ int main(int argc, char *argv[]) {
 		bef = MPI_Wtime();					
 		size_t total_chunks = 0;
 
-        	res = MPI_Reduce(&chunk_count, &total_chunks, 1, MPI_LONG_LONG_INT, MPI_SUM, 0, MPI_COMM_WORLD);
+		res = mpi_sum_size_t(&chunk_count, &total_chunks, 0, 0, MPI_COMM_WORLD);
         	assert ( res == MPI_SUCCESS);
-        	res = MPI_Bcast(&total_chunks, 1, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
+		res = mpi_bcast_size_t(&total_chunks, 1, 0, MPI_COMM_WORLD);
         	assert ( res == MPI_SUCCESS);
 
 		size_t chunks_per_rank[proc_num];
-        	res = MPI_Allgather(&chunk_count, 1, MPI_LONG_LONG_INT, chunks_per_rank, 1, MPI_LONG_LONG_INT, MPI_COMM_WORLD);
+		res = mpi_allgather_size_t(&chunk_count, 1, chunks_per_rank, MPI_COMM_WORLD);
 		assert( res == MPI_SUCCESS);
 
 		all_begin_offset_chunk = malloc(total_chunks * sizeof(size_t));
@@ -2883,41 +2857,41 @@ int main(int argc, char *argv[]) {
         	}
 
          	if (rank_num > 0){
-            		res=MPI_Send(chunk_size, chunks_per_rank[rank_num], MPI_LONG_LONG_INT, 0, rank_num, MPI_COMM_WORLD);
+                        res=mpi_transfer_size_t(chunk_size, chunks_per_rank[rank_num], 0, rank_num, 1, MPI_COMM_WORLD);
             		assert(res == MPI_SUCCESS);
             	}
         	else{
             	for (int rank = 1; rank < proc_num; rank++){
-                	res=MPI_Recv(&(all_chunk_size[displ_chunk[rank]]), chunks_per_rank[rank], MPI_LONG_LONG_INT, rank, rank, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                        res=mpi_transfer_size_t(&(all_chunk_size[displ_chunk[rank]]), chunks_per_rank[rank], rank, rank, 0, MPI_COMM_WORLD);
                 	assert(res == MPI_SUCCESS);
             		}
         	}
 
         	if (rank_num > 0){
-            		res=MPI_Send(begin_offset_chunk, chunks_per_rank[rank_num], MPI_LONG_LONG_INT, 0, rank_num, MPI_COMM_WORLD);
+                        res=mpi_transfer_size_t(begin_offset_chunk, chunks_per_rank[rank_num], 0, rank_num, 1, MPI_COMM_WORLD);
             		assert(res == MPI_SUCCESS);
             	}
         	else{
             	for (int rank = 1; rank < proc_num; rank++){
-                	res=MPI_Recv(&(all_begin_offset_chunk[displ_chunk[rank]]), chunks_per_rank[rank], MPI_LONG_LONG_INT, rank, rank, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                        res=mpi_transfer_size_t(&(all_begin_offset_chunk[displ_chunk[rank]]), chunks_per_rank[rank], rank, rank, 0, MPI_COMM_WORLD);
                 	assert(res == MPI_SUCCESS);
             		}
         	}
 
 		if (rank_num > 0){
-            		res=MPI_Send(reads_in_chunk, chunks_per_rank[rank_num], MPI_LONG_LONG_INT, 0, rank_num, MPI_COMM_WORLD);
+                        res=mpi_transfer_size_t(reads_in_chunk, chunks_per_rank[rank_num], 0, rank_num, 1, MPI_COMM_WORLD);
             		assert(res == MPI_SUCCESS);
             	}
         	else{
             		for (int rank = 1; rank < proc_num; rank++){
-                		res=MPI_Recv(&(all_reads_in_chunk[displ_chunk[rank]]), chunks_per_rank[rank], MPI_LONG_LONG_INT, rank, rank, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                                res=mpi_transfer_size_t(&(all_reads_in_chunk[displ_chunk[rank]]), chunks_per_rank[rank], rank, rank, 0, MPI_COMM_WORLD);
                 		assert(res == MPI_SUCCESS);
             		}
         	}
 
-        	res=MPI_Bcast(all_chunk_size, total_chunks, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
-        	res=MPI_Bcast(all_reads_in_chunk, total_chunks, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
-        	res=MPI_Bcast(all_begin_offset_chunk, total_chunks, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
+		res=mpi_bcast_size_t(all_chunk_size, total_chunks, 0, MPI_COMM_WORLD);
+		res=mpi_bcast_size_t(all_reads_in_chunk, total_chunks, 0, MPI_COMM_WORLD);
+		res=mpi_bcast_size_t(all_begin_offset_chunk, total_chunks, 0, MPI_COMM_WORLD);
 
         	assert(res == MPI_SUCCESS);
 
@@ -2971,14 +2945,8 @@ int main(int argc, char *argv[]) {
 		
 		bef = MPI_Wtime();
                 if ( proc_num > 1){
-                	MPI_Win_lock(MPI_LOCK_EXCLUSIVE, rank_target, 0, win);
-                	MPI_Request req;
-                	MPI_Rget(&index_chunk, 1, MPI_UINT64_T, rank_target, 0, 1, MPI_UINT64_T, win, &req);
-                	MPI_Wait(&req, MPI_STATUS_IGNORE);
-                	u1 = (uint64_t)index_chunk;
-                	MPI_Fetch_and_op(&incr, &index_chunk, MPI_UINT64_T, rank_target, 0, MPI_SUM, win);
-                	MPI_Win_flush(rank_target, win);
-                	MPI_Win_unlock(rank_target, win);
+                        res = mpi_claim_chunk(win, rank_target, &u1);
+				assert(res == MPI_SUCCESS);
                 
                 	aft = MPI_Wtime();
                 	fprintf(stderr, "rank %d ::: initial u1 = %zu :: time %.02f \n",rank_num, u1, aft-bef);
@@ -3235,14 +3203,8 @@ int main(int argc, char *argv[]) {
 			
 			if ( proc_num > 1){
 				bef = MPI_Wtime();
-                        	MPI_Win_lock(MPI_LOCK_EXCLUSIVE, rank_target, 0, win);
-                        	MPI_Request req;
-                        	MPI_Rget(&index_chunk, 1, MPI_UINT64_T, rank_target, 0, 1, MPI_UINT64_T, win, &req);
-                        	MPI_Wait(&req, MPI_STATUS_IGNORE);
-                        	u1 = (uint64_t)index_chunk;
-                        	MPI_Fetch_and_op(&incr,&index_chunk, MPI_UINT64_T, rank_target, 0, MPI_SUM, win);
-                        	MPI_Win_flush(rank_target, win);
-                        	MPI_Win_unlock(rank_target, win);
+                                res = mpi_claim_chunk(win, rank_target, &u1);
+				assert(res == MPI_SUCCESS);
 
                         	aft = MPI_Wtime();
                         	fprintf(stderr, "rank %d ::: update u1 = %zu :: time %.02f \n",rank_num, u1, aft-bef);
@@ -3296,7 +3258,7 @@ int main(int argc, char *argv[]) {
 	res = MPI_Allreduce(&total_time_local_mapping, &total_time_mapping, 1,MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
 	assert ( res == MPI_SUCCESS);
 
-	res = MPI_Allreduce(&total_local_reads_aligned, &total_reads_check, 1,MPI_LONG_LONG_INT, MPI_SUM, MPI_COMM_WORLD);
+	res = mpi_sum_size_t(&total_local_reads_aligned, &total_reads_check, 0, 1, MPI_COMM_WORLD);
 	assert ( res == MPI_SUCCESS);
 
 	res = MPI_Allreduce(&total_time_reading_seq, &grand_total_time_reading_seq, 1,MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
@@ -3343,6 +3305,7 @@ int main(int argc, char *argv[]) {
 		assert(res == MPI_SUCCESS);
 	}
 
+	free_shared_index_metadata(&indix);
 	res = MPI_Win_free(&win_shr);
 	assert(res == MPI_SUCCESS);
 
