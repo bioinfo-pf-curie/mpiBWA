@@ -94,11 +94,28 @@ The fact that you are presently reading this means that you have had knowledge o
 
 pthread_mutex_t lock;
 pthread_mutex_t write_lock;
+pthread_cond_t queue_ready = PTHREAD_COND_INITIALIZER;
 
 size_t total_buffer_to_write_per_rank = 0;
 size_t total_buffer_written_per_rank = 0;
 int alignment_finish = 0;
 struct queue_root *queue;
+
+static void enqueue_output(char *buffer)
+{
+    pthread_mutex_lock(&lock);
+    push_queue(queue, buffer);
+    pthread_cond_signal(&queue_ready);
+    pthread_mutex_unlock(&lock);
+}
+
+static void finish_output(void)
+{
+    pthread_mutex_lock(&lock);
+    alignment_finish = 1;
+    pthread_cond_broadcast(&queue_ready);
+    pthread_mutex_unlock(&lock);
+}
 
 void *copy_buffer_thr(void *thread_arg){
     struct struct_data_thread *my_data;
@@ -135,23 +152,25 @@ void *write_sam_mt(void *thread_arg){
     size_t tmp_size_buffer = 1024*1024*1024;
     size_t tmp_size_buffer2 = tmp_size_buffer;
     
-    //fprintf(stderr, "IN WRITE SAM MT :::: thread_id =  %d ::: alignment_finish = %d \n", my_data->thread_id ,alignment_finish);
-
-    while (!alignment_finish){
-
-          while (  size_queue(queue) > 0){
-
+    for (;;) {
             int written = 0;
             char *buffer_out = NULL ;
-            
-	    pthread_mutex_lock(&lock);
-            buffer_out=pop_queue(queue);
-            assert(buffer_out);
+
+            pthread_mutex_lock(&lock);
+            while (size_queue(queue) == 0 && !alignment_finish)
+                pthread_cond_wait(&queue_ready, &lock);
+            if (size_queue(queue) == 0 && alignment_finish) {
+                pthread_mutex_unlock(&lock);
+                break;
+            }
+            buffer_out = pop_queue(queue);
             pthread_mutex_unlock(&lock);
+            assert(buffer_out);
 
             size_t samSize = strlen(buffer_out);
             MPI_Status status;
 
+            pthread_mutex_lock(&write_lock);
             if (samSize < tmp_size_buffer){
 		   
 		res = MPI_File_write_shared(my_data->file_desc, buffer_out, samSize, MPI_CHAR, &status);
@@ -160,10 +179,6 @@ void *write_sam_mt(void *thread_arg){
                 assert(res == MPI_SUCCESS);
                 assert(written >= 0 && (size_t)written == samSize);
             }else{
-	        //fprintf(stderr, "IN WRITE SAM MT :::: thread_id =  %d ::: size queue = %d  ::::write_sam_mt size_to write = %zu \n",  my_data->thread_id, size_queue(queue) ,samSize);
-            	
- 
-		pthread_mutex_lock(&write_lock);
                 char *buff_tmp = buffer_out;
                 size_t tmp1 = 0;
                 size_t write_offset = 0;
@@ -181,9 +196,8 @@ void *write_sam_mt(void *thread_arg){
                         else tmp_size_buffer2 = (samSize - tmp1);
 
                 }
-               pthread_mutex_unlock(&write_lock);
-
             }
+            pthread_mutex_unlock(&write_lock);
 
 	free(buffer_out);
         //clock_t end = clock();
@@ -192,8 +206,6 @@ void *write_sam_mt(void *thread_arg){
         total_buffer_written_per_rank += 1;
 	pthread_mutex_unlock(&lock);
         //fprintf(stderr, "IN WRITE SAM MT ::: Thread ID = %d  : buffer to write = %d :::: buffer written = %d in %ld s\n", my_data->thread_id, total_buffer_to_write_per_rank, total_buffer_written_per_rank ,millis );
-        }
-        usleep(2000);
     }
     pthread_exit(0);
 }
@@ -1240,7 +1252,7 @@ int main(int argc, char *argv[]) {
             		assert(*buffer_r2 == '@');
 
 			for (n = 0; n < NUM_THREADS_2; n++)
-				if (total_to_write_by_rank > 0)  push_queue(queue, td1[n].buffer_out);
+                                if (total_to_write_by_rank > 0)  enqueue_output(td1[n].buffer_out);
 			
 
 			/*
@@ -1503,15 +1515,12 @@ int main(int argc, char *argv[]) {
 
 		//we write the last chunck
 		for (n = 0; n < NUM_THREADS_2; n++)
-        		if (total_to_write_by_rank > 0)  push_queue(queue, td1[n].buffer_out);
-		while (size_queue(queue) > 0){ sleep(10);}
-        	pthread_mutex_lock(&lock);
-        	alignment_finish = 1;
-        	pthread_mutex_unlock(&lock);
+                        if (total_to_write_by_rank > 0)  enqueue_output(td1[n].buffer_out);
+		finish_output();
     
         	
                 for (n = 0; n < NUM_THREADS_2; n++)
-                       	pthread_join(threads_write[n], (void *)(&td2[n]));
+                        pthread_join(threads_write[n], NULL);
                 free(td2);
 
 		MPI_Barrier(MPI_COMM_WORLD);
@@ -2260,7 +2269,7 @@ int main(int argc, char *argv[]) {
 			total_time_reading_seq += (aft - bef);
 
 			 for (n = 0; n < NUM_THREADS_2; n++)
-                                if (total_to_write_by_rank > 0)  push_queue(queue, td1[n].buffer_out);
+                                if (total_to_write_by_rank > 0)  enqueue_output(td1[n].buffer_out);
 
 
 			///operations on the number of reads
@@ -2532,15 +2541,12 @@ int main(int argc, char *argv[]) {
 		} //end for loop on chunks
 
 		for (n = 0; n < NUM_THREADS_2; n++)
-                        if (total_to_write_by_rank > 0)  push_queue(queue, td1[n].buffer_out);
-                while (size_queue(queue) > 0){ sleep(10);}
-                pthread_mutex_lock(&lock);
-                alignment_finish = 1;
-                pthread_mutex_unlock(&lock);
+                        if (total_to_write_by_rank > 0)  enqueue_output(td1[n].buffer_out);
+                finish_output();
 
                 
                 for (n = 0; n < NUM_THREADS_2; n++)
-                        pthread_join(threads_write[n], (void *)(&td2[n]));
+                        pthread_join(threads_write[n], NULL);
                 free(td2);
 	
 		MPI_Barrier(MPI_COMM_WORLD);
@@ -3025,7 +3031,7 @@ int main(int argc, char *argv[]) {
             		assert(*buffer_r1 == '@');
 
 			for (n = 0; n < NUM_THREADS_2; n++)
-                                if (total_to_write_by_rank > 0)  push_queue(queue, td1[n].buffer_out);
+                                if (total_to_write_by_rank > 0)  enqueue_output(td1[n].buffer_out);
 
 			///some stats
 			aft = MPI_Wtime();
@@ -3222,14 +3228,11 @@ int main(int argc, char *argv[]) {
 		} //end for loop on chunks
 
 		for (n = 0; n < NUM_THREADS_2; n++)
-                        if (total_to_write_by_rank > 0)  push_queue(queue, td1[n].buffer_out);
-                while (size_queue(queue) > 0){ sleep(10);}
-                pthread_mutex_lock(&lock);
-                alignment_finish = 1;
-                pthread_mutex_unlock(&lock);
+                        if (total_to_write_by_rank > 0)  enqueue_output(td1[n].buffer_out);
+                finish_output();
                 
                 for (n = 0; n < NUM_THREADS_2; n++)
-                        pthread_join(threads_write[n], (void *)(&td2[n]));
+                        pthread_join(threads_write[n], NULL);
                 free(td2);
 
 		MPI_Barrier(MPI_COMM_WORLD);
@@ -3249,6 +3252,8 @@ int main(int argc, char *argv[]) {
 
 	//free the local window 
  	if ( proc_num > 1) { MPI_Win_free(&win);}
+	pthread_cond_destroy(&queue_ready);
+	pthread_mutex_destroy(&write_lock);
 	pthread_mutex_destroy(&lock);
 	free(queue);                 
 
