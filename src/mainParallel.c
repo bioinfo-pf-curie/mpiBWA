@@ -529,8 +529,16 @@ int main(int argc, char *argv[]) {
 	int threads_ok;
 	int provided;
 	res = MPI_Init_thread(&argc, &argv, MPI_THREAD_MULTIPLE, &provided);
-	assert(res == MPI_SUCCESS);
+	if (res != MPI_SUCCESS) {
+		fprintf(stderr, "MPI_Init_thread failed\n");
+		return 1;
+	}
 	threads_ok = provided >= MPI_THREAD_MULTIPLE;
+	if (!threads_ok) {
+		fprintf(stderr, "mpiBWA requires MPI_THREAD_MULTIPLE (provided level: %d)\n", provided);
+		MPI_Abort(MPI_COMM_WORLD, 1);
+		return 1;
+	}
 	res = MPI_Comm_size(MPI_COMM_WORLD, &proc_num);
 	assert(res == MPI_SUCCESS);
 	res = MPI_Comm_rank(MPI_COMM_WORLD, &rank_num);
