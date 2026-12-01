@@ -37,6 +37,7 @@ The fact that you are presently reading this means that you have had knowledge o
 #include <assert.h>
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <sys/stat.h>
 #include "utils.h"
 #include "fixmate.h"
@@ -53,6 +54,22 @@ The fact that you are presently reading this means that you have had knowledge o
 #define DATA_SIEVING_READ "enable"
 #define min(a,b) (a>=b?b:a)
 #define MAX_CHAR_SIZE 2048
+
+/* MPI_Send/MPI_Recv use int counts, so transfer large arrays in batches. */
+static void transfer_read_array(void *buffer, size_t count, size_t element_size,
+				MPI_Datatype datatype, int peer, int tag, int send)
+{
+	size_t offset = 0;
+	while (offset < count) {
+		int batch = count - offset > INT_MAX ? INT_MAX : (int)(count - offset);
+		char *part = (char *)buffer + offset * element_size;
+		if (send)
+			MPI_Send(part, batch, datatype, peer, tag, MPI_COMM_WORLD);
+		else
+			MPI_Recv(part, batch, datatype, peer, tag, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+		offset += (size_t)batch;
+	}
+}
 #define MAX_CHR_NAME_SIZE 200
 #define SMALL_STACK (1024*1024)
 #define BIG_STACK (1024*1024*512)
@@ -862,8 +879,8 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 				size_t *chunk_count){
 	
 	//non MPI related resources
-	int nb_reads_to_send	= 0;
-	int nb_reads_to_recv	= 0;
+	size_t nb_reads_to_send	= 0;
+	size_t nb_reads_to_recv	= 0;
 	int reads_type_to_send	= 0; 	// use to know if we shall send forward (0) or backward (1)
 	int reads_type_to_recv	= 0; 	// use to know if we shall recieve forward (0) or backward (1)
 	int *sizes_to_send	= NULL;
@@ -949,7 +966,7 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 		//we send the size of the vector for the recieving part
 		MPI_Recv(&nb_reads_to_recv,
 				1,
-				MPI_INT,
+				MPI_LONG_LONG_INT,
 				rank_num - 1,
 				6,
 				MPI_COMM_WORLD,
@@ -971,35 +988,20 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 		bytes_to_recv 		= realloc(bytes_to_recv, nb_reads_to_recv * sizeof(size_t));
 		offsets_to_recv 	= realloc(offsets_to_recv, nb_reads_to_recv * sizeof(size_t));
 
-		assert(sizes_to_recv != NULL);
-		assert(bytes_to_recv != NULL);
-		assert(offsets_to_recv != NULL);
+		assert(nb_reads_to_recv == 0 || sizes_to_recv != NULL);
+		assert(nb_reads_to_recv == 0 || bytes_to_recv != NULL);
+		assert(nb_reads_to_recv == 0 || offsets_to_recv != NULL);
 
 		//we send the vector of offsets to the next rank
-		MPI_Recv(offsets_to_recv,
-				nb_reads_to_recv,
-				MPI_LONG_LONG_INT,
-				rank_num - 1,
-				7,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		transfer_read_array(offsets_to_recv, nb_reads_to_recv, sizeof(size_t),
+				MPI_LONG_LONG_INT, rank_num - 1, 7, 0);
 
 		//we send the vector of sizes to the next rank
-		MPI_Recv(sizes_to_recv,
-				nb_reads_to_recv,
-				MPI_INT,
-				rank_num - 1,
-				8,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		transfer_read_array(sizes_to_recv, nb_reads_to_recv, sizeof(int),
+				MPI_INT, rank_num - 1, 8, 0);
 
-		MPI_Recv(bytes_to_recv,
-				nb_reads_to_recv,
-				MPI_LONG_LONG_INT,
-				rank_num - 1,
-				9,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		transfer_read_array(bytes_to_recv, nb_reads_to_recv, sizeof(size_t),
+				MPI_LONG_LONG_INT, rank_num - 1, 9, 0);
 
 		// we send read1 and read2
 		// number of reads already parsed
@@ -1146,7 +1148,7 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 
 			// when we reached the number of reads recieved
 			// we switch of vector and pass to the local vector
-			if (nb_reads_to_recv >= 0 && counter_tmp == (size_t)nb_reads_to_recv){
+			if (counter_tmp == nb_reads_to_recv){
 
 				if ( reads_type_to_recv == 0){
 					p_offset	= local_read_offsets;
@@ -1288,7 +1290,7 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 		// we send the size of the vector for the recieving part
 		MPI_Send(&nb_reads_to_send,
 				1,
-				MPI_INT,
+				MPI_LONG_LONG_INT,
 				rank_num + 1,
 				6,
 				MPI_COMM_WORLD);
@@ -1305,27 +1307,15 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 		}
 		// we send the vector of offsets to the next rank
 
-		MPI_Send(offsets_to_send,
-				nb_reads_to_send,
-				MPI_LONG_LONG_INT,
-				rank_num + 1,
-				7,
-				MPI_COMM_WORLD);
+		transfer_read_array(offsets_to_send, nb_reads_to_send, sizeof(size_t),
+				MPI_LONG_LONG_INT, rank_num + 1, 7, 1);
 
 		//we send the vector of sizes to the next rank
-		MPI_Send(sizes_to_send,
-				nb_reads_to_send,
-				MPI_INT,
-				rank_num + 1,
-				8,
-				MPI_COMM_WORLD);
+		transfer_read_array(sizes_to_send, nb_reads_to_send, sizeof(int),
+				MPI_INT, rank_num + 1, 8, 1);
 
-		MPI_Send(bytes_to_send,
-				nb_reads_to_send,
-				MPI_LONG_LONG_INT,
-				rank_num + 1,
-				9,
-				MPI_COMM_WORLD);
+		transfer_read_array(bytes_to_send, nb_reads_to_send, sizeof(size_t),
+				MPI_LONG_LONG_INT, rank_num + 1, 9, 1);
 
 		// we send read1 and read2
 		// number of reads already parsed
@@ -1366,8 +1356,8 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 			size_t *chunk_count){
 
 	//non MPI related resources	
-	int nb_reads_to_send		= 0;
-	int nb_reads_to_recv		= 0;
+	size_t nb_reads_to_send		= 0;
+	size_t nb_reads_to_recv		= 0;
 	int reads_type_to_send		= 0; 	// use to know if we shall send forward (0) or backward (1)
 	int reads_type_to_recv		= 0; 	// use to know if we shall recieve forward (0) or backward (1)
 	int *sizes_to_send		= NULL;
@@ -1433,7 +1423,7 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 		//we send the size of the vector for the recieving part
 		MPI_Recv(&nb_reads_to_recv,
 				1,
-				MPI_INT,
+				MPI_LONG_LONG_INT,
 				rank_num - 1,
 				4,
 				MPI_COMM_WORLD,
@@ -1447,35 +1437,20 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 		bytes_to_recv 		= realloc(bytes_to_recv, nb_reads_to_recv * sizeof(size_t));
 		offsets_to_recv 	= realloc(offsets_to_recv, nb_reads_to_recv * sizeof(size_t));
 
-		assert(sizes_to_recv != NULL);
-		assert(bytes_to_recv != NULL);
-		assert(offsets_to_recv != NULL);
+		assert(nb_reads_to_recv == 0 || sizes_to_recv != NULL);
+		assert(nb_reads_to_recv == 0 || bytes_to_recv != NULL);
+		assert(nb_reads_to_recv == 0 || offsets_to_recv != NULL);
 
 		//we send the vector of offsets to the next rank
-		MPI_Recv(offsets_to_recv,
-				nb_reads_to_recv,
-				MPI_LONG_LONG_INT,
-				rank_num - 1,
-				5,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		transfer_read_array(offsets_to_recv, nb_reads_to_recv, sizeof(size_t),
+				MPI_LONG_LONG_INT, rank_num - 1, 5, 0);
 
 		//we send the vector of sizes to the next rank
-		MPI_Recv(sizes_to_recv,
-				nb_reads_to_recv,
-				MPI_INT,
-				rank_num - 1,
-				6,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		transfer_read_array(sizes_to_recv, nb_reads_to_recv, sizeof(int),
+				MPI_INT, rank_num - 1, 6, 0);
 
-		MPI_Recv(bytes_to_recv,
-				nb_reads_to_recv,
-				MPI_LONG_LONG_INT,
-				rank_num - 1,
-				7,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		transfer_read_array(bytes_to_recv, nb_reads_to_recv, sizeof(size_t),
+				MPI_LONG_LONG_INT, rank_num - 1, 7, 0);
 
 		// we send read1 and read2
 		// number of reads already parsed
@@ -1566,7 +1541,7 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 
 			// when we reached the number of reads recieved
 			// we switch of vector and pass to the local vector
-			if (nb_reads_to_recv >= 0 && counter_tmp == (size_t)nb_reads_to_recv){
+			if (counter_tmp == nb_reads_to_recv){
 
 					p_offset	= local_read_offsets;
 					p_sizes		= local_read_size;
@@ -1669,7 +1644,7 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 		// we send the size of the vector for the recieving part
 		MPI_Send(&nb_reads_to_send,
 				1,
-				MPI_INT,
+				MPI_LONG_LONG_INT,
 				rank_num + 1,
 				4,
 				MPI_COMM_WORLD);
@@ -1681,27 +1656,15 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 		}
 		// we send the vector of offsets to the next rank
 
-		MPI_Send(offsets_to_send,
-				nb_reads_to_send,
-				MPI_LONG_LONG_INT,
-				rank_num + 1,
-				5,
-				MPI_COMM_WORLD);
+		transfer_read_array(offsets_to_send, nb_reads_to_send, sizeof(size_t),
+				MPI_LONG_LONG_INT, rank_num + 1, 5, 1);
 
 		//we send the vector of sizes to the next rank
-		MPI_Send(sizes_to_send,
-				nb_reads_to_send,
-				MPI_INT,
-				rank_num + 1,
-				6,
-				MPI_COMM_WORLD);
+		transfer_read_array(sizes_to_send, nb_reads_to_send, sizeof(int),
+				MPI_INT, rank_num + 1, 6, 1);
 
-		MPI_Send(bytes_to_send,
-				nb_reads_to_send,
-				MPI_LONG_LONG_INT,
-				rank_num + 1,
-				7,
-				MPI_COMM_WORLD);
+		transfer_read_array(bytes_to_send, nb_reads_to_send, sizeof(size_t),
+				MPI_LONG_LONG_INT, rank_num + 1, 7, 1);
 
 		// we send read1 and read2
 		// number of reads already parsed
