@@ -770,7 +770,7 @@ int main(int argc, char *argv[]) {
 
 
                  for (n = 0; n < NUM_THREADS_1; n++){
-                        pthread_join(threads_1[n], (void *)(&td_1[n]));
+                        pthread_join(threads_1[n], NULL);
                         total_num_reads += *(td_1[n].total_num_reads_mt);
                 }
                 aft =  MPI_Wtime();
@@ -823,7 +823,7 @@ int main(int argc, char *argv[]) {
 
                 //total_num_reads = 0;
                 for (n = 0; n < NUM_THREADS_1; n++){
-                        pthread_join(threads_2[n], (void *)(&td_2[n]));
+                        pthread_join(threads_2[n], NULL);
                 }
 
 		MPI_Barrier(MPI_COMM_WORLD);
@@ -1139,7 +1139,7 @@ int main(int argc, char *argv[]) {
                                 }
                         }
                         for(n=0; n<NUM_THREADS_1; n++)
-                        pthread_join(threads[n], (void *)(&td_pread1[n]));
+                        pthread_join(threads[n], NULL);
 
                         pthread_attr_destroy(&attr4);
                         free(td_pread1);
@@ -1170,7 +1170,7 @@ int main(int argc, char *argv[]) {
                                 }
                         }
                         for(n=0; n<NUM_THREADS_1; n++)
-                                pthread_join(threads[n], (void *)(&td_pread2[n]));
+                                pthread_join(threads[n], NULL);
 
                         pthread_attr_destroy(&attr5);
                         free(td_pread2);
@@ -1308,7 +1308,7 @@ int main(int argc, char *argv[]) {
                                         }
                                 }
                                 for(n=0; n<NUM_THREADS; n++)
-                                        pthread_join(threads[n], (void *)(&td[n]));
+                                        pthread_join(threads[n], NULL);
                                 for(n=0; n<NUM_THREADS; n++)
                                         total_sam_line += td[n].total_lines;
                                 pthread_attr_destroy(&attr);
@@ -1550,7 +1550,7 @@ int main(int argc, char *argv[]) {
                                         }
                                 }
                                 for(n=0; n<NUM_THREADS; n++)
-                                	pthread_join(threads[n], (void *)(&tdc[n]));
+                                        pthread_join(threads[n], NULL);
 				
 				pthread_attr_destroy(&attr);
                                 free(tdc);
@@ -1715,7 +1715,7 @@ int main(int argc, char *argv[]) {
 
 
                  for (n = 0; n < NUM_THREADS_1; n++){
-                        pthread_join(threads_1[n], (void *)(&td_1[n]));
+                        pthread_join(threads_1[n], NULL);
                         total_num_reads += *(td_1[n].total_num_reads_mt);
                 }
                 aft =  MPI_Wtime();
@@ -1767,7 +1767,7 @@ int main(int argc, char *argv[]) {
 
                 //total_num_reads = 0;
                 for (n = 0; n < NUM_THREADS_1; n++){
-                        pthread_join(threads_2[n], (void *)(&td_2[n]));
+                        pthread_join(threads_2[n], NULL);
                 }
 
 		pthread_attr_destroy(&attr1);
@@ -1826,7 +1826,7 @@ int main(int argc, char *argv[]) {
 
 
                  for (n = 0; n < NUM_THREADS_1; n++){
-                        pthread_join(threads_3[n], (void *)(&td_3[n]));
+                        pthread_join(threads_3[n], NULL);
                         total_num_reads_2 += *(td_3[n].total_num_reads_mt);
                 }
 
@@ -1875,7 +1875,7 @@ int main(int argc, char *argv[]) {
 
                 //total_num_reads = 0;
                 for (n = 0; n < NUM_THREADS_1; n++){
-                        pthread_join(threads_4[n], (void *)(&td_4[n]));
+                        pthread_join(threads_4[n], NULL);
                 }
                 pthread_attr_destroy(&attr3);
                 pthread_attr_destroy(&attr4);
@@ -2353,7 +2353,7 @@ int main(int argc, char *argv[]) {
                                 }
                         }
                         for(n=0; n<NUM_THREADS_1; n++)
-                        pthread_join(threads[n], (void *)(&td_pread1[n]));
+                        pthread_join(threads[n], NULL);
 
                         pthread_attr_destroy(&attr4);
                         free(td_pread1);
@@ -2384,7 +2384,7 @@ int main(int argc, char *argv[]) {
                                 }
                         }
                         for(n=0; n<NUM_THREADS_1; n++)
-                                pthread_join(threads[n], (void *)(&td_pread2[n]));
+                                pthread_join(threads[n], NULL);
 
                         pthread_attr_destroy(&attr5);
                         free(td_pread2);
@@ -2546,7 +2546,7 @@ int main(int argc, char *argv[]) {
                                 	}
 				}
 				for(n=0; n<NUM_THREADS; n++)
-					pthread_join(threads[n], (void *)(&td[n]));
+                                        pthread_join(threads[n], NULL);
 				for(n=0; n<NUM_THREADS; n++)
 				 	total_sam_line += td[n].total_lines;
 				pthread_attr_destroy(&attr);
@@ -2794,7 +2794,7 @@ int main(int argc, char *argv[]) {
                                         }
                                 }
                                 for(n=0; n<NUM_THREADS; n++)
-                                        pthread_join(threads[n], (void *)(&tdc[n]));
+                                        pthread_join(threads[n], NULL);
 
                                 pthread_attr_destroy(&attr);
                                 free(tdc);
@@ -2930,7 +2930,7 @@ int main(int argc, char *argv[]) {
 
 
                  for (n = 0; n < NUM_THREADS_1; n++){
-                        pthread_join(threads_1[n], (void *)(&td_1[n]));
+                        pthread_join(threads_1[n], NULL);
                         total_num_reads += *(td_1[n].total_num_reads_mt);
                 }
 		
@@ -2974,7 +2974,7 @@ int main(int argc, char *argv[]) {
 
                 //total_num_reads = 0;
                 for (n = 0; n < NUM_THREADS_1; n++){
-                        pthread_join(threads_2[n], (void *)(&td_2[n]));
+                        pthread_join(threads_2[n], NULL);
                 }
 
 		MPI_Barrier(MPI_COMM_WORLD);
@@ -3319,7 +3319,7 @@ int main(int argc, char *argv[]) {
                                 }
                         }
                         for(n=0; n < NUM_THREADS_1; n++)
-                                pthread_join(threads[n], (void *)(&td_pread1[n]));
+                                pthread_join(threads[n], NULL);
 
                         pthread_attr_destroy(&attr4);
                         free(td_pread1);
@@ -3510,7 +3510,7 @@ int main(int argc, char *argv[]) {
                                         }
                                 }
                                 for(n=0; n<NUM_THREADS; n++)
-                                        pthread_join(threads[n], (void *)(&tdc[n]));
+                                        pthread_join(threads[n], NULL);
 
                                 pthread_attr_destroy(&attr);
                                 free(tdc);
@@ -3559,7 +3559,7 @@ int main(int argc, char *argv[]) {
                                         }
                                 }
                                 for(n=0; n<NUM_THREADS; n++)
-                                        pthread_join(threads[n], (void *)(&tdc[n]));
+                                        pthread_join(threads[n], NULL);
 
                                 pthread_attr_destroy(&attr);
                                 free(tdc);
