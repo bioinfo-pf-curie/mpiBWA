@@ -48,6 +48,7 @@ The fact that you are presently reading this means that you have had knowledge o
 #include "bwa.h"
 #include "bwamem.h"
 #include "parallel_aux.h"
+#include "thread_create.h"
 
 //due to mpi_read_at limit buffer 1gb
 #define DEFAULT_INBUF_SIZE (1024*1024*1024)
@@ -225,7 +226,6 @@ int main(int argc, char *argv[]) {
 	char *p, *q, *s, *e;
 	
 	int fd_in1;
-	int ret_code_1 = 0;
 	int goff_idx = 0;
 	int proc_num, rank_num;
 	int res, count;
@@ -860,8 +860,7 @@ int main(int argc, char *argv[]) {
                         td_1[n].proc_num_mt               = proc_num;
                         td_1[n].rank_num_mt               = rank_num;
                         td_1[n].thread_num_mt             = n;
-                        ret_code_1 = pthread_create(&threads_1[n], &attr1, find_reads_number_mt, (void *)(&td_1[n]));
-                        assert(ret_code_1 == 0);
+                        checked_pthread_create(&threads_1[n], &attr1, find_reads_number_mt, (void *)(&td_1[n]));
                 }
 
 
@@ -917,8 +916,7 @@ int main(int argc, char *argv[]) {
                         td_2[n].total_num_read            = *(td_1[n].total_num_reads_mt);
                         tmp_var                           += *(td_1[n].total_num_reads_mt);
 
-                        ret_code_1 = pthread_create(&threads_2[n], &attr2, find_reads_size_and_offsets_mt, (void *)(&td_2[n]));
-                        assert(ret_code_1 == 0);
+                        checked_pthread_create(&threads_2[n], &attr2, find_reads_size_and_offsets_mt, (void *)(&td_2[n]));
                 }
 
                 //total_num_reads = 0;
@@ -1161,7 +1159,7 @@ int main(int argc, char *argv[]) {
                 for ( n = 0; n < NUM_THREADS_2; n++){
                         td2[n].file_desc = fh_out;
                         td2[n].thread_id = rank_num;
-                        pthread_create(&threads_write[n], &attr_tmp, write_sam_mt, (void *)(&td2[n]));
+                        checked_pthread_create(&threads_write[n], &attr_tmp, write_sam_mt, (void *)(&td2[n]));
                 }
 
  		buffer_r1 = buffer_r2 = NULL; seqs = NULL;
@@ -1205,10 +1203,7 @@ int main(int argc, char *argv[]) {
                 		td_pread1[n].size = size_chunk;
                 		td_pread1[n].buffer = buffer_r1;
                 		td_pread1[n].fd  = fh_r1;
-                		int ret_code = pthread_create(&threads[n], &attr4, pread_fastq_chunck, (void *)(&td_pread1[n]));
-                		if (ret_code) {
-                    			fprintf(stderr, "ERROR; return code from pthread_create() is %d\n", ret_code);
-                		}
+                                checked_pthread_create(&threads[n], &attr4, pread_fastq_chunck, (void *)(&td_pread1[n]));
            		}
            		for(n=0; n<NUM_THREADS_1; n++)
                         pthread_join(threads[n], NULL);
@@ -1237,10 +1232,7 @@ int main(int argc, char *argv[]) {
                 		td_pread2[n].buffer = buffer_r2;
                 		td_pread2[n].fd  = fh_r2;
 
-                		int ret_code = pthread_create(&threads[n], &attr5, pread_fastq_chunck, (void *)(&td_pread2[n]));
-                		if (ret_code) {
-                    			fprintf(stderr, "ERROR; return code from pthread_create() is %d\n", ret_code);
-                		}
+                                checked_pthread_create(&threads[n], &attr5, pread_fastq_chunck, (void *)(&td_pread2[n]));
            		}
            		for(n=0; n<NUM_THREADS_1; n++)
                                 pthread_join(threads[n], NULL);
@@ -1347,7 +1339,6 @@ int main(int argc, char *argv[]) {
 
             		if (dofixmate){
 				bef = MPI_Wtime();
-				int ret_code = 0;
                 		struct thread_data *td;
                 		td = malloc (NUM_THREADS * sizeof(struct thread_data));
                 		bef = MPI_Wtime();
@@ -1366,10 +1357,7 @@ int main(int argc, char *argv[]) {
                     			td[n].final_index_seqs = reads-1;
                     			td[n].indix_thr = &indix;
                     			td[n].total_lines = 0;
-                    			ret_code = pthread_create(&threads[n], &attr, call_fixmate, (void *)(&td[n]));
-                    			if (ret_code) {
-                        			fprintf(stderr, "ERROR; return code from pthread_create() is %d\n", ret_code);
-                        		}
+                                        checked_pthread_create(&threads[n], &attr, call_fixmate, (void *)(&td[n]));
                 		}
                 		for(n=0; n<NUM_THREADS; n++)
                                         pthread_join(threads[n], NULL);
@@ -1406,7 +1394,7 @@ int main(int argc, char *argv[]) {
                                         td1[n].end_index = ((n+1) * quot);
                                         if ( n == (NUM_THREADS_2 - 1)) td1[n].end_index = reads;
                                         td1[n].size_thr = 0;
-                                        pthread_create(&threads[n], NULL, copy_buffer_thr, (void *)(&td1[n]));
+                                        checked_pthread_create(&threads[n], NULL, copy_buffer_thr, (void *)(&td1[n]));
                                 }
 
                                 for (n = 0; n < NUM_THREADS_2; n++){
@@ -1443,7 +1431,7 @@ int main(int argc, char *argv[]) {
                                 	tdc[n].comp_level = compression_level;
                                 	tdc[n].compressed_buffer_thread  = 0;
                                 	tdc[n].fh_out = fh_out;
-                                	pthread_create(&threads[n], &attr, compress_and_write_bgzf_thread, (void *)(&tdc[n]));
+                                        checked_pthread_create(&threads[n], &attr, compress_and_write_bgzf_thread, (void *)(&tdc[n]));
                                 	
                         	}
                         	for(n=0; n<NUM_THREADS; n++)
@@ -1462,7 +1450,6 @@ int main(int argc, char *argv[]) {
 			//BAM
 			if ( write_format == 1 ) {
 
-                        	int ret_code = 0;
                         	struct thread_data_compress *tdc;
                         	tdc = malloc (NUM_THREADS * sizeof(struct thread_data_compress));
                         	bef = MPI_Wtime();
@@ -1480,10 +1467,7 @@ int main(int argc, char *argv[]) {
                                 	tdc[n].comp_level = compression_level;
                                 	tdc[n].compressed_buffer_thread  = 0;
                                 	tdc[n].fh_out = fh_out;
-                                	ret_code = pthread_create(&threads[n], &attr, compress_and_write_bam_thread, (void *)(&tdc[n]));
-                                	if (ret_code) {
-                                    		fprintf(stderr, "ERROR; return code from pthread_create() is %d\n", ret_code);
-                                	}
+                                        checked_pthread_create(&threads[n], &attr, compress_and_write_bam_thread, (void *)(&tdc[n]));
                         	}
                         	for(n=0; n<NUM_THREADS; n++)
                                         pthread_join(threads[n], NULL);
@@ -1611,8 +1595,7 @@ int main(int argc, char *argv[]) {
                         td_1[n].proc_num_mt               = proc_num;
                         td_1[n].rank_num_mt               = rank_num;
                         td_1[n].thread_num_mt             = n;
-                        ret_code_1 = pthread_create(&threads_1[n], &attr1, find_reads_number_mt, (void *)(&td_1[n]));
-                        assert(ret_code_1 == 0);
+                        checked_pthread_create(&threads_1[n], &attr1, find_reads_number_mt, (void *)(&td_1[n]));
                 }
 
 
@@ -1664,8 +1647,7 @@ int main(int argc, char *argv[]) {
                         td_2[n].total_num_read            = *(td_1[n].total_num_reads_mt);
                         tmp_var                           += *(td_1[n].total_num_reads_mt);
 
-                        ret_code_1 = pthread_create(&threads_2[n], &attr2, find_reads_size_and_offsets_mt, (void *)(&td_2[n]));
-                        assert(ret_code_1 == 0);
+                        checked_pthread_create(&threads_2[n], &attr2, find_reads_size_and_offsets_mt, (void *)(&td_2[n]));
                 }
 
                 //total_num_reads = 0;
@@ -1734,8 +1716,7 @@ int main(int argc, char *argv[]) {
                         td_3[n].proc_num_mt               = proc_num;
                         td_3[n].rank_num_mt               = rank_num;
                         td_3[n].thread_num_mt             = n;
-                        ret_code_1 = pthread_create(&threads_3[n], &attr3, find_reads_number_mt, (void *)(&td_3[n]));
-                        assert(ret_code_1 == 0);
+                        checked_pthread_create(&threads_3[n], &attr3, find_reads_number_mt, (void *)(&td_3[n]));
                 }
 
 
@@ -1783,8 +1764,7 @@ int main(int argc, char *argv[]) {
                         td_4[n].total_num_read            = *(td_3[n].total_num_reads_mt);
                         tmp_var                           += *(td_3[n].total_num_reads_mt);
 
-                        ret_code_1 = pthread_create(&threads_4[n], &attr4, find_reads_size_and_offsets_mt, (void *)(&td_4[n]));
-                        assert(ret_code_1 == 0);
+                        checked_pthread_create(&threads_4[n], &attr4, find_reads_size_and_offsets_mt, (void *)(&td_4[n]));
                 }
 
                 //total_num_reads = 0;
@@ -2169,7 +2149,7 @@ int main(int argc, char *argv[]) {
 	    	for ( n = 0; n < NUM_THREADS_2; n++){
                 	td2[n].file_desc = fh_out;
                 	td2[n].thread_id = rank_num;
-                	pthread_create(&threads_write[n], &attr_tmp, write_sam_mt, (void *)(&td2[n]));
+                        checked_pthread_create(&threads_write[n], &attr_tmp, write_sam_mt, (void *)(&td2[n]));
                 }
 		
  		buffer_r1 = buffer_r2 = NULL; seqs = NULL;
@@ -2217,10 +2197,7 @@ int main(int argc, char *argv[]) {
                 		td_pread1[n].size = size_chunk;
                 		td_pread1[n].buffer = buffer_r1;
                 		td_pread1[n].fd  = fh_r1;
-                		int ret_code = pthread_create(&threads[n], &attr4, pread_fastq_chunck, (void *)(&td_pread1[n]));
-                		if (ret_code) {
-                    			fprintf(stderr, "ERROR; return code from pthread_create() is %d\n", ret_code);
-                		}
+                                checked_pthread_create(&threads[n], &attr4, pread_fastq_chunck, (void *)(&td_pread1[n]));
            		}
            		for(n=0; n<NUM_THREADS; n++)
                         pthread_join(threads[n], NULL);
@@ -2248,10 +2225,7 @@ int main(int argc, char *argv[]) {
                 		td_pread2[n].buffer = buffer_r2;
                 		td_pread2[n].fd  = fh_r2;
 
-                		int ret_code = pthread_create(&threads[n], &attr5, pread_fastq_chunck, (void *)(&td_pread2[n]));
-                		if (ret_code) {
-                    			fprintf(stderr, "ERROR; return code from pthread_create() is %d\n", ret_code);
-                		}
+                                checked_pthread_create(&threads[n], &attr5, pread_fastq_chunck, (void *)(&td_pread2[n]));
            		}
            		for(n=0; n<NUM_THREADS; n++)
                                 pthread_join(threads[n], NULL);
@@ -2379,7 +2353,6 @@ int main(int argc, char *argv[]) {
 
 			if (dofixmate){
                                 bef = MPI_Wtime();
-                                int ret_code = 0;
                                 struct thread_data *td;
                                 td = malloc (NUM_THREADS * sizeof(struct thread_data));
                                 bef = MPI_Wtime();
@@ -2398,10 +2371,7 @@ int main(int argc, char *argv[]) {
                                         td[n].final_index_seqs = reads-1;
                                         td[n].indix_thr = &indix;
                                         td[n].total_lines = 0;
-                                        ret_code = pthread_create(&threads[n], &attr, call_fixmate, (void *)(&td[n]));
-                                        if (ret_code) {
-                                                fprintf(stderr, "ERROR; return code from pthread_create() is %d\n", ret_code);
-                                        }
+                                        checked_pthread_create(&threads[n], &attr, call_fixmate, (void *)(&td[n]));
                                 }
                                 for(n=0; n<NUM_THREADS; n++)
                                         pthread_join(threads[n], NULL);
@@ -2434,7 +2404,7 @@ int main(int argc, char *argv[]) {
                     			td1[n].end_index = ((n+1) * quot);
 					if ( n == (NUM_THREADS_2 - 1)) td1[n].end_index = reads;
                         		td1[n].size_thr = 0;
-                    			pthread_create(&threads[n], NULL, copy_buffer_thr, (void *)(&td1[n]));
+                                        checked_pthread_create(&threads[n], NULL, copy_buffer_thr, (void *)(&td1[n]));
                 		}
 
                 		for (n = 0; n < NUM_THREADS_2; n++){
@@ -2453,7 +2423,6 @@ int main(int argc, char *argv[]) {
 			}
 
 			if (write_format == 0) {
-            			int ret_code = 0;
                 		struct thread_data_compress *tdc;
                 		tdc = malloc (NUM_THREADS * sizeof(struct thread_data_compress));
                 		bef = MPI_Wtime();
@@ -2472,10 +2441,7 @@ int main(int argc, char *argv[]) {
                     			tdc[n].comp_level = compression_level;
                     			tdc[n].compressed_buffer_thread  = 0;
                     			tdc[n].fh_out = fh_out;
-                    			ret_code = pthread_create(&threads[n], &attr, compress_and_write_bgzf_thread, (void *)(&tdc[n]));
-                    			if (ret_code) {
-                        			fprintf(stderr, "ERROR; return code from pthread_create() is %d\n", ret_code);
-                    			}
+                                        checked_pthread_create(&threads[n], &attr, compress_and_write_bgzf_thread, (void *)(&tdc[n]));
                 		}
                 		for(n=0; n<NUM_THREADS; n++)
                                         pthread_join(threads[n], NULL);
@@ -2491,7 +2457,6 @@ int main(int argc, char *argv[]) {
 			
 			if ( write_format == 1 ) {
 
-                		int ret_code = 0;
                 		struct thread_data_compress *tdc;
                 		tdc = malloc (NUM_THREADS * sizeof(struct thread_data_compress));
                 		bef = MPI_Wtime();
@@ -2510,10 +2475,7 @@ int main(int argc, char *argv[]) {
                     			tdc[n].comp_level = compression_level;
                     			tdc[n].compressed_buffer_thread  = 0;
                     			tdc[n].fh_out = fh_out;
-                    			ret_code = pthread_create(&threads[n], &attr, compress_and_write_bam_thread, (void *)(&tdc[n]));
-                    			if (ret_code) {
-                        			fprintf(stderr, "ERROR; return code from pthread_create() is %d\n", ret_code);
-                    			}
+                                        checked_pthread_create(&threads[n], &attr, compress_and_write_bam_thread, (void *)(&tdc[n]));
                 		}
                 		for(n=0; n<NUM_THREADS; n++)
                                 pthread_join(threads[n], NULL);
@@ -2645,8 +2607,7 @@ int main(int argc, char *argv[]) {
                         td_1[n].proc_num_mt               = proc_num;
                         td_1[n].rank_num_mt               = rank_num;
                         td_1[n].thread_num_mt             = n;
-                        ret_code_1 = pthread_create(&threads_1[n], &attr1, find_reads_number_mt, (void *)(&td_1[n]));
-                        assert(ret_code_1 == 0);
+                        checked_pthread_create(&threads_1[n], &attr1, find_reads_number_mt, (void *)(&td_1[n]));
                 }
 
 
@@ -2689,8 +2650,7 @@ int main(int argc, char *argv[]) {
                         td_2[n].total_num_read            = *(td_1[n].total_num_reads_mt);
                         tmp_var                           += *(td_1[n].total_num_reads_mt);
 
-                        ret_code_1 = pthread_create(&threads_2[n], &attr2, find_reads_size_and_offsets_mt, (void *)(&td_2[n]));
-                        assert(ret_code_1 == 0);
+                        checked_pthread_create(&threads_2[n], &attr2, find_reads_size_and_offsets_mt, (void *)(&td_2[n]));
                 }
 
                 //total_num_reads = 0;
@@ -2977,7 +2937,7 @@ int main(int argc, char *argv[]) {
                 for ( n = 0; n < NUM_THREADS_2; n++){
                         td2[n].file_desc = fh_out;
                         td2[n].thread_id = rank_num;
-                        pthread_create(&threads_write[n], &attr_tmp, write_sam_mt, (void *)(&td2[n]));
+                        checked_pthread_create(&threads_write[n], &attr_tmp, write_sam_mt, (void *)(&td2[n]));
                 	
 		}
 
@@ -3016,10 +2976,7 @@ int main(int argc, char *argv[]) {
                 		td_pread1[n].size = size_chunk;
                 		td_pread1[n].buffer = buffer_r1;
                 		td_pread1[n].fd  = fh_r1;
-                		int ret_code = pthread_create(&threads[n], &attr4, pread_fastq_chunck, (void *)(&td_pread1[n]));
-                		if (ret_code) {
-                    			fprintf(stderr, "ERROR; return code from pthread_create() is %d\n", ret_code);
-                		}
+                                checked_pthread_create(&threads[n], &attr4, pread_fastq_chunck, (void *)(&td_pread1[n]));
            		}
            		for(n=0; n<NUM_THREADS; n++)
                                 pthread_join(threads[n], NULL);
@@ -3125,7 +3082,7 @@ int main(int argc, char *argv[]) {
                                         td1[n].end_index = ((n+1) * quot);
                                         if ( n == (NUM_THREADS_2 - 1)) td1[n].end_index = reads;
                                         td1[n].size_thr = 0;
-                                        pthread_create(&threads[n], NULL, copy_buffer_thr, (void *)(&td1[n]));
+                                        checked_pthread_create(&threads[n], NULL, copy_buffer_thr, (void *)(&td1[n]));
                                 }
 
                                 for (n = 0; n < NUM_THREADS_2; n++){
@@ -3144,7 +3101,6 @@ int main(int argc, char *argv[]) {
                                 free(buffer_r2);
 			}
 			if (write_format == 0) {
-				int ret_code = 0;
                 		struct thread_data_compress *tdc;
                 		tdc = malloc (NUM_THREADS * sizeof(struct thread_data_compress));
                 		bef = MPI_Wtime();
@@ -3162,10 +3118,7 @@ int main(int argc, char *argv[]) {
                     			tdc[n].comp_level = compression_level;
                     			tdc[n].compressed_buffer_thread  = 0;
                     			tdc[n].fh_out = fh_out;
-                    			ret_code = pthread_create(&threads[n], &attr, compress_and_write_bgzf_thread, (void *)(&tdc[n]));
-                    			if (ret_code) {
-                        			fprintf(stderr, "ERROR; return code from pthread_create() is %d\n", ret_code);
-                    			}
+                                        checked_pthread_create(&threads[n], &attr, compress_and_write_bgzf_thread, (void *)(&tdc[n]));
                  		}
                  		for(n=0; n<NUM_THREADS; n++)
                                         pthread_join(threads[n], NULL);
@@ -3179,7 +3132,6 @@ int main(int argc, char *argv[]) {
 			}
 			if ( write_format == 1 ) {
 
-                		int ret_code = 0;
                 		struct thread_data_compress *tdc;
                 		tdc = malloc (NUM_THREADS * sizeof(struct thread_data_compress));
                 		bef = MPI_Wtime();
@@ -3197,10 +3149,7 @@ int main(int argc, char *argv[]) {
                     			tdc[n].comp_level = compression_level;
                     			tdc[n].compressed_buffer_thread  = 0;
                     			tdc[n].fh_out = fh_out;
-                    			ret_code = pthread_create(&threads[n], &attr, compress_and_write_bam_thread, (void *)(&tdc[n]));
-                    			if (ret_code) {
-                        			fprintf(stderr, "ERROR; return code from pthread_create() is %d\n", ret_code);
-                    			}
+                                        checked_pthread_create(&threads[n], &attr, compress_and_write_bam_thread, (void *)(&tdc[n]));
                  		}
                  		for(n=0; n<NUM_THREADS; n++)
                                         pthread_join(threads[n], NULL);
