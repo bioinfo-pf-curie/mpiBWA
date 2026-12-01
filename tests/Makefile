@@ -49,6 +49,14 @@ $(WORK)/bwa-core-multichunk.norm: $(WORK)/index.ok
 	timeout "$(MPIBWA_TEST_TIMEOUT)" "$(MPIEXEC)" -n 1 "$(MPIBWA)" mem -t "$(MPIBWA_TEST_THREADS)" -z core -K 50000 -o "$(WORK)/core-multichunk/output" "$(REF)" "$(R1)" > "$(WORK)/core-multichunk.log" 2>&1
 	awk -f "$(NORMALIZE)" "$(WORK)/core-multichunk/output.sam" | sort > "$@"
 
+# Reproduce a final read that closes the last chunk exactly. Compare using the
+# same chunk size because alignment tie-breaking can vary with chunking.
+$(WORK)/bwa-tiny-boundary.norm: $(WORK)/index.ok
+	mkdir -p "$(WORK)/tiny-boundary-reference"
+	timeout "$(MPIBWA_TEST_TIMEOUT)" "$(MPIEXEC)" -n 1 "$(MPIBWA)" mem -t 2 -K 500 -z shared -o "$(WORK)/tiny-boundary-reference/output" "$(REF)" "$(TINY)" > "$(WORK)/tiny-boundary-reference.log" 2>&1
+	awk -f "$(NORMALIZE)" "$(WORK)/tiny-boundary-reference/output.sam" | sort > "$@"
+	test "$$(wc -l < "$@")" -eq 10
+
 # $(1) label, $(2) program, $(3) inputs, $(4) flags, $(5) reference,
 # $(6) output files, $(7) ranks, $(8) threads.
 define CASE
@@ -79,6 +87,8 @@ $(eval $(call CASE,mpi-shared-multichunk,$(MPIBWA),"$(R1)",-z shared -K 50000,co
 $(eval $(call CASE,chr-shared-multichunk,$(BYCHR),"$(R1)",-z shared -K 50000,core-multichunk,"$(WORK)/chr-shared-multichunk/chr1.sam" "$(WORK)/chr-shared-multichunk/unmapped.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,mpi-tiny,$(MPIBWA),"$(TINY)",-g,tiny,"$(WORK)/mpi-tiny/output.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,chr-tiny,$(BYCHR),"$(TINY)",-g,tiny,"$(WORK)/chr-tiny/chr1.gz" "$(WORK)/chr-tiny/unmapped.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
+$(eval $(call CASE,mpi-tiny-boundary,$(MPIBWA),"$(TINY)",-K 500 -z shared,tiny-boundary,"$(WORK)/mpi-tiny-boundary/output.sam",2,2))
+$(eval $(call CASE,chr-tiny-boundary,$(BYCHR),"$(TINY)",-K 500 -z shared,tiny-boundary,"$(WORK)/chr-tiny-boundary/chr1.sam" "$(WORK)/chr-tiny-boundary/unmapped.sam",2,2))
 $(eval $(call CASE,stress-mpi,$(MPIBWA),"$(TINY)",-g,tiny,"$(WORK)/stress-mpi/output.gz",1,16))
 $(eval $(call CASE,stress-chr,$(BYCHR),"$(TINY)",-g,tiny,"$(WORK)/stress-chr/chr1.gz" "$(WORK)/stress-chr/unmapped.gz",1,16))
 

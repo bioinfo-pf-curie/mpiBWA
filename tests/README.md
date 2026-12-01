@@ -6,6 +6,7 @@ trimmed, single-end, SAM, BGZF, small-input, and fixmate paths.
 It also runs both binaries with shared index memory and multiple chunks,
 comparing their alignments with a one-rank mpiBWA run using the same chunk
 size. Chunk size can affect tie-breaking between equally scoring alignments.
+Two two-rank tiny-input cases use `-K 500` to cover a final chunk boundary.
 
 Prerequisites: GNU Make, Bash, `awk`, `sort`, `gzip`, `timeout`, MPI
 (`mpirun`), and original BWA 0.7.19 (`bwa`) available on `PATH`. Run from the build

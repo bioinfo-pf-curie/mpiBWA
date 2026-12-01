@@ -1375,7 +1375,7 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 	} // end else
 	
 
-	if ( rank_num == (proc_num - 1) ){
+	if (rank_num == (proc_num - 1) && read1 > 0) {
 
 		// we complete the last chunk
 		// with the last reads
@@ -1679,7 +1679,7 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 	} // end else
 	
 
-	if ( rank_num == (proc_num - 1) ){
+	if (rank_num == (proc_num - 1) && read1 > 0) {
 
 		// we complete the last chunk
 		// with the last reads
