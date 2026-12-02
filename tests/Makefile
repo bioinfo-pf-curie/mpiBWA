@@ -16,6 +16,7 @@ T2 := $(SOURCE)/examples/data/HCC1187C_R2_10K_TRIM.fastq
 REF := $(WORK)/hg19.small.fa
 TINY := $(WORK)/tiny.fastq
 NORMALIZE := $(SOURCE)/tests/normalize.awk
+TRIM_SIGNATURES := $(SOURCE)/tests/trimmed-signatures.awk
 MPIBWA := $(BUILD)/src/mpiBWA
 BYCHR := $(BUILD)/src/mpiBWAByChr
 IDX := $(BUILD)/src/mpiBWAIdx
@@ -48,6 +49,42 @@ $(WORK)/bwa-core-multichunk.norm: $(WORK)/index.ok
 	mkdir -p "$(WORK)/core-multichunk"
 	timeout "$(MPIBWA_TEST_TIMEOUT)" "$(MPIEXEC)" -n 1 "$(MPIBWA)" mem -t "$(MPIBWA_TEST_THREADS)" -z core -K 50000 -o "$(WORK)/core-multichunk/output" "$(REF)" "$(R1)" > "$(WORK)/core-multichunk.log" 2>&1
 	awk -f "$(NORMALIZE)" "$(WORK)/core-multichunk/output.sam" | sort > "$@"
+
+# Compare paired and trimmed shared mode against a one-rank core-mode run.
+define CORE_PAIRED_REFERENCE
+$(WORK)/bwa-core-$(1)-multichunk.norm: $(WORK)/index.ok
+	mkdir -p "$$(WORK)/core-$(1)-multichunk"
+	timeout "$$(MPIBWA_TEST_TIMEOUT)" "$$(MPIEXEC)" -n 1 "$$(MPIBWA)" mem -t "$$(MPIBWA_TEST_THREADS)" -z core -K 50000 -o "$$(WORK)/core-$(1)-multichunk/output" "$$(REF)" $(2) > "$$(WORK)/core-$(1)-multichunk.log" 2>&1
+	awk -f "$$(NORMALIZE)" "$$(WORK)/core-$(1)-multichunk/output.sam" | sort > "$$@"
+	test "$$$$(wc -l < "$$@")" -ge $(3)
+endef
+$(eval $(call CORE_PAIRED_REFERENCE,paired,"$(R1)" "$(R2)",20000))
+$(eval $(call CORE_PAIRED_REFERENCE,trimmed,"$(T1)" "$(T2)",19206))
+
+# Verify every primary mate, high-confidence mappings, and exact normalized
+# records against the one-rank reference.
+$(WORK)/trimmed-input.ids:
+	{ awk 'NR % 4 == 1 { sub(/^@/, "", $$1); print $$1 "\t1" }' "$(T1)"; \
+	  awk 'NR % 4 == 1 { sub(/^@/, "", $$1); print $$1 "\t2" }' "$(T2)"; } | sort > "$@"
+
+$(WORK)/trimmed-core.high: $(WORK)/bwa-core-trimmed-multichunk.norm
+	awk -v mode=high -f "$(TRIM_SIGNATURES)" "$<" | sort > "$@"
+	test "$$(wc -l < "$@")" -gt 0
+
+define TRIM_SHARED_CASE
+CASE_TARGETS += $(WORK)/$(1).ok
+$(WORK)/$(1).ok: $(WORK)/trimmed-input.ids $(WORK)/trimmed-core.high
+	mkdir -p "$$(WORK)/$(1)"
+	timeout "$$(MPIBWA_TEST_TIMEOUT)" "$$(MPIEXEC)" -n "$$(MPIBWA_TEST_RANKS)" "$(2)" mem -t "$$(MPIBWA_TEST_THREADS)" -z shared -K 50000 -o "$$(WORK)/$(1)/output" "$$(REF)" "$$(T1)" "$$(T2)" > "$$(WORK)/$(1).log" 2>&1
+	cat $(3) | awk -v mode=ids -f "$$(TRIM_SIGNATURES)" | sort > "$$(WORK)/$(1).ids"
+	cmp "$$(WORK)/trimmed-input.ids" "$$(WORK)/$(1).ids"
+	cat $(3) | awk -v mode=high -f "$$(TRIM_SIGNATURES)" | sort > "$$(WORK)/$(1).high"
+	cmp "$$(WORK)/trimmed-core.high" "$$(WORK)/$(1).high"
+	cat $(3) | awk -f "$$(NORMALIZE)" | sort > "$$(WORK)/$(1).norm"
+	cmp "$$(WORK)/bwa-core-trimmed-multichunk.norm" "$$(WORK)/$(1).norm"
+	@echo "PASS $(1): primary mates and normalized alignments"
+	touch "$$@"
+endef
 
 # Reproduce a final read that closes the last chunk exactly. Compare using the
 # same chunk size because alignment tie-breaking can vary with chunking.
@@ -85,6 +122,10 @@ $(eval $(call CASE,mpi-single-bgzf,$(MPIBWA),"$(R1)",-g,single,"$(WORK)/mpi-sing
 # Force several chunks so multiple ranks access the shared index concurrently.
 $(eval $(call CASE,mpi-shared-multichunk,$(MPIBWA),"$(R1)",-z shared -K 50000,core-multichunk,"$(WORK)/mpi-shared-multichunk/output.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,chr-shared-multichunk,$(BYCHR),"$(R1)",-z shared -K 50000,core-multichunk,"$(WORK)/chr-shared-multichunk/chr1.sam" "$(WORK)/chr-shared-multichunk/unmapped.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
+$(eval $(call CASE,mpi-shared-paired,$(MPIBWA),"$(R1)" "$(R2)",-z shared -K 50000,core-paired-multichunk,"$(WORK)/mpi-shared-paired/output.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
+$(eval $(call CASE,chr-shared-paired,$(BYCHR),"$(R1)" "$(R2)",-z shared -K 50000,core-paired-multichunk,"$(WORK)/chr-shared-paired/chr1.sam" "$(WORK)/chr-shared-paired/unmapped.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
+$(eval $(call TRIM_SHARED_CASE,mpi-shared-trimmed,$(MPIBWA),"$(WORK)/mpi-shared-trimmed/output.sam"))
+$(eval $(call TRIM_SHARED_CASE,chr-shared-trimmed,$(BYCHR),"$(WORK)/chr-shared-trimmed/chr1.sam" "$(WORK)/chr-shared-trimmed/unmapped.sam"))
 $(eval $(call CASE,mpi-tiny,$(MPIBWA),"$(TINY)",-g,tiny,"$(WORK)/mpi-tiny/output.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,chr-tiny,$(BYCHR),"$(TINY)",-g,tiny,"$(WORK)/chr-tiny/chr1.gz" "$(WORK)/chr-tiny/unmapped.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,mpi-tiny-boundary,$(MPIBWA),"$(TINY)",-K 500 -z shared,tiny-boundary,"$(WORK)/mpi-tiny-boundary/output.sam",2,2))

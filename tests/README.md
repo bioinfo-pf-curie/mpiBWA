@@ -3,9 +3,10 @@
 The suite uses the bundled example reference and FASTQ files and compares
 mpiBWA's alignment records with original BWA-MEM. It exercises paired-end,
 trimmed, single-end, SAM, BGZF, small-input, and fixmate paths.
-It also runs both binaries with shared index memory and multiple chunks,
-comparing their alignments with a one-rank mpiBWA run using the same chunk
-size. Chunk size can affect tie-breaking between equally scoring alignments.
+It also runs both binaries with shared index memory and multiple chunks.
+All outputs are compared with a one-rank core-mode run using the same chunk
+size. For trimmed reads, the test also checks that every input mate has exactly
+one primary record and compares mapping signatures with MAPQ at least 30.
 Two two-rank tiny-input cases use `-K 500` to cover a final chunk boundary.
 
 Prerequisites: GNU Make, Bash, `awk`, `sort`, `gzip`, `timeout`, MPI

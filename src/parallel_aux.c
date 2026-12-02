@@ -145,6 +145,40 @@ int mpi_claim_chunk(MPI_Win win, int target, uint64_t *chunk)
 	return result == MPI_SUCCESS ? unlock_result : result;
 }
 
+/* BWA uses a sequence's global ordinal to break alignment ties. */
+int64_t *chunk_sequence_offsets(const size_t *first, const size_t *second,
+                                size_t count)
+{
+	uint64_t total = 0;
+	int64_t *offsets;
+	size_t i;
+	if (count > SIZE_MAX / sizeof(*offsets)) {
+		fprintf(stderr, "too many chunks for sequence offsets\n");
+		MPI_Abort(MPI_COMM_WORLD, 1);
+	}
+	offsets = malloc((count ? count : 1) * sizeof(*offsets));
+	if (!offsets) {
+		fprintf(stderr, "cannot allocate chunk sequence offsets\n");
+		MPI_Abort(MPI_COMM_WORLD, 1);
+	}
+	for (i = 0; i < count; i++) {
+		offsets[i] = (int64_t)total;
+		if ((uintmax_t)first[i] > (uintmax_t)INT64_MAX - total) {
+			fprintf(stderr, "chunk sequence count exceeds BWA's int64_t limit\n");
+			MPI_Abort(MPI_COMM_WORLD, 1);
+		}
+		total += (uint64_t)first[i];
+		if (second) {
+			if ((uintmax_t)second[i] > (uintmax_t)INT64_MAX - total) {
+				fprintf(stderr, "chunk sequence count exceeds BWA's int64_t limit\n");
+				MPI_Abort(MPI_COMM_WORLD, 1);
+			}
+			total += (uint64_t)second[i];
+		}
+	}
+	return offsets;
+}
+
 int mpi_bcast_size_t(size_t *buffer, size_t count, int root, MPI_Comm comm)
 {
 	uint64_t wire[1024];

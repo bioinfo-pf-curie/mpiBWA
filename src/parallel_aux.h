@@ -43,6 +43,8 @@ int mpi_transfer_size_t(size_t *buffer, size_t count, int peer, int tag,
                         int send, MPI_Comm comm);
 int mpi_chunk_window_create(MPI_Win *win, int target, MPI_Comm comm);
 int mpi_claim_chunk(MPI_Win win, int target, uint64_t *chunk);
+int64_t *chunk_sequence_offsets(const size_t *first, const size_t *second,
+                                size_t count);
 void free_shared_index_metadata(bwaidx_t *index);
 
 void init_goff(size_t *goff, MPI_File mpi_filed, size_t fsize,int numproc);

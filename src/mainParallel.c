@@ -243,7 +243,6 @@ int main(int argc, char *argv[]) {
 	size_t n = 0;
 	
 	struct stat stat_r1, stat_r2, stat_map;
-	size_t n_processed = 0;
 	
 	MPI_File fh_r1, fh_r2, fh_out;
 	MPI_Status status;
@@ -599,6 +598,7 @@ int main(int argc, char *argv[]) {
 	size_t *all_begin_offset_chunk  = NULL;
     	size_t *all_chunk_size          = NULL;
     	size_t *all_reads_in_chunk      = NULL;
+	int64_t *global_read_offsets = NULL;
 
     	size_t *all_begin_offset_chunk_2  = NULL;
     	size_t *all_chunk_size_2          = NULL;
@@ -1074,6 +1074,8 @@ int main(int argc, char *argv[]) {
 		res=mpi_bcast_size_t(all_begin_offset_chunk, total_chunks, 0, MPI_COMM_WORLD);
 
         	assert(res == MPI_SUCCESS);
+		global_read_offsets = chunk_sequence_offsets(all_reads_in_chunk,
+				file_r2 ? all_reads_in_chunk : NULL, total_chunks);
 
 		for (size_t chunk = 0; chunk < total_chunks; chunk++)
                 assert(all_chunk_size[chunk] != 0);
@@ -1330,7 +1332,7 @@ int main(int argc, char *argv[]) {
 			bef = MPI_Wtime();
 			fprintf(stderr, "rank %d ::::  Call memseqs with count sequences %zu \n", rank_num, reads);
 
-			mem_process_seqs(opt, indix.bwt, indix.bns, indix.pac, 0, (int)reads, seqs, pes0);
+			mem_process_seqs(opt, indix.bwt, indix.bns, indix.pac, global_read_offsets[u1], (int)reads, seqs, pes0);
 
 			aft = MPI_Wtime();
 			fprintf(stderr, "%s: computed mappings (%.02f)\n", __func__, aft - bef);
@@ -2073,6 +2075,8 @@ int main(int argc, char *argv[]) {
 		res=mpi_bcast_size_t(all_begin_offset_chunk_2, total_chunks, 0, MPI_COMM_WORLD);
 
         	assert(res == MPI_SUCCESS);
+		global_read_offsets = chunk_sequence_offsets(all_reads_in_chunk,
+				all_reads_in_chunk_2, total_chunks);
 
 		for ( i = 0; i < total_chunks; i++)
                 	assert(all_chunk_size[i] != 0);
@@ -2343,9 +2347,8 @@ int main(int argc, char *argv[]) {
 			/* Datas computation ... */
 			bef = MPI_Wtime();
 			fprintf(stderr, "rank %d ::::  Call memseqs with count sequences %zu \n", rank_num, reads);
-			mem_process_seqs(opt, indix.bwt, indix.bns, indix.pac, n_processed, (int)reads, seqs, pes0);
+			mem_process_seqs(opt, indix.bwt, indix.bns, indix.pac, global_read_offsets[u1], (int)reads, seqs, pes0);
 			//pes0 = 0;
-			n_processed += reads;
 			aft = MPI_Wtime();
 			fprintf(stderr, "rank %d :: %s: computed mappings (%.02f)\n", rank_num, __func__, aft - bef);
 
@@ -2868,6 +2871,8 @@ int main(int argc, char *argv[]) {
 		res=mpi_bcast_size_t(all_begin_offset_chunk, total_chunks, 0, MPI_COMM_WORLD);
 
         	assert(res == MPI_SUCCESS);
+		global_read_offsets = chunk_sequence_offsets(all_reads_in_chunk,
+				file_r2 ? all_reads_in_chunk : NULL, total_chunks);
 
         	size_t total = 0;
 
@@ -3053,7 +3058,7 @@ int main(int argc, char *argv[]) {
 			/* Datas computation ... */
 			bef = MPI_Wtime();
 			fprintf(stderr, "rank %d ::::  Call memseqs with count sequences %zu \n", rank_num, reads);
-			mem_process_seqs(opt, indix.bwt, indix.bns, indix.pac, 0, (int)reads, seqs, pes0);
+			mem_process_seqs(opt, indix.bwt, indix.bns, indix.pac, global_read_offsets[u1], (int)reads, seqs, pes0);
 			aft = MPI_Wtime();
 			fprintf(stderr, "rank %d :: %s: computed mappings (%.02f)\n", rank_num, __func__, aft - bef);
 
@@ -3245,7 +3250,8 @@ int main(int argc, char *argv[]) {
 	
 	if (all_begin_offset_chunk != NULL) free(all_begin_offset_chunk);
     	if (all_chunk_size != NULL) free(all_chunk_size);
-    	if (all_reads_in_chunk != NULL) free(all_reads_in_chunk);
+	free(global_read_offsets);
+	if (all_reads_in_chunk != NULL) free(all_reads_in_chunk);
 
     	if (all_begin_offset_chunk_2 != NULL) free(all_begin_offset_chunk_2);
     	if (all_chunk_size_2 != NULL) free(all_chunk_size_2);

@@ -17,7 +17,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-for test in gather reduce bcast transfer window; do
+for test in gather reduce bcast transfer window chunk-offsets; do
     timeout "${MPIBWA_TEST_TIMEOUT:-180}" "${MPIEXEC:-mpirun}" -n 4 \
         "$MPIBWA_TEST_BUILDDIR/tests/test-$test"
 done
