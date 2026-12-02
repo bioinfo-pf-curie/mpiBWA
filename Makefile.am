@@ -28,4 +28,4 @@ TESTS_ENVIRONMENT = MPIBWA_TEST_SRCDIR="$(abs_top_srcdir)" MPIBWA_TEST_BUILDDIR=
 test: all
 	$(MAKE) check
 
-EXTRA_DIST = docs examples README.md CHANGELOG tests/mpi-helpers.sh tests/integration.sh tests/Makefile tests/normalize.awk tests/trimmed-signatures.awk tests/README.md
+EXTRA_DIST = docs examples README.md CHANGELOG tests/environment.yml tests/mpi-helpers.sh tests/integration.sh tests/Makefile tests/normalize.awk tests/trimmed-signatures.awk tests/README.md

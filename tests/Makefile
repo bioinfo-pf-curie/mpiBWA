@@ -113,6 +113,8 @@ $(eval $(call CASE,chr-xb,$(BYCHR),"$(R1)" "$(R2)",-u,xb,"$(WORK)/chr-xb/chr1.sa
 $(eval $(call CASE,mpi-paired-bgzf,$(MPIBWA),"$(R1)" "$(R2)",-g,paired,"$(WORK)/mpi-paired-bgzf/output.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,mpi-trimmed,$(MPIBWA),"$(T1)" "$(T2)",-g,trimmed,"$(WORK)/mpi-trimmed/output.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,chr-paired,$(BYCHR),"$(R1)" "$(R2)",,paired,"$(WORK)/chr-paired/chr1.sam" "$(WORK)/chr-paired/unmapped.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
+$(eval $(call CASE,mpi-paired-2r4t,$(MPIBWA),"$(R1)" "$(R2)",,paired,"$(WORK)/mpi-paired-2r4t/output.sam",2,4))
+$(eval $(call CASE,chr-paired-2r4t,$(BYCHR),"$(R1)" "$(R2)",,paired,"$(WORK)/chr-paired-2r4t/chr1.sam" "$(WORK)/chr-paired-2r4t/unmapped.sam",2,4))
 $(eval $(call CASE,chr-paired-bgzf,$(BYCHR),"$(R1)" "$(R2)",-g,paired,"$(WORK)/chr-paired-bgzf/chr1.gz" "$(WORK)/chr-paired-bgzf/unmapped.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,chr-trimmed,$(BYCHR),"$(T1)" "$(T2)",-g,trimmed,"$(WORK)/chr-trimmed/chr1.gz" "$(WORK)/chr-trimmed/unmapped.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,chr-single-bgzf,$(BYCHR),"$(R1)",-g,single,"$(WORK)/chr-single-bgzf/chr1.gz" "$(WORK)/chr-single-bgzf/unmapped.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
