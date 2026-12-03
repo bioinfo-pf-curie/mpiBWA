@@ -1,3 +1,17 @@
+version-1.7.1
+
+    - fix a reproducibility issue (isssue #85)
+    - fix multithreading call (issue #83)
+    - fix portability issue (issue #82, #81)
+    - change reference genome for tests to add coverage (issue #86)
+
+    Version tools:
+
+    GCC via Conda mpicc: 15.3.0
+    Open MPI: 5.0.11
+    Valgrind: 3.28.0
+    The system GCC outside the Conda environment is 15.2.0.
+
 version-1.7
     - incorporate selected BWA-MEM 0.7.19 changes: mate-quality tags, optional XB tags, and ALT-name bounds checking (#77)
     - remove compilation warning and add tests (#76)
