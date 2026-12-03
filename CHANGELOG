@@ -1,3 +1,16 @@
+version-1.7.1
+
+    - fix a reproducibility issue (isssue Reproducibility issue with bwamem 1.9 #85)
+    - fix multithreading call (issue review multi-threading part #83)
+    - fix portability issue (issue Remove MPI size_t communications #82, Code review #81)
+
+    The versions used for the tests were:
+
+    GCC via Conda mpicc: 15.3.0
+    Open MPI: 5.0.11
+    Valgrind: 3.28.0
+    The system GCC outside the Conda environment is 15.2.0.
+
 version-1.7
     - incorporate selected BWA-MEM 0.7.19 changes: mate-quality tags, optional XB tags, and ALT-name bounds checking (#77)
     - remove compilation warning and add tests (#76)
