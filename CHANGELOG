@@ -7,7 +7,7 @@ version-1.7.1
 
     Version tools:
 
-    GCC via Conda mpicc: 15.3.0
+GCC via Conda mpicc: 15.3.0
     Open MPI: 5.0.11
     Valgrind: 3.28.0
     The system GCC outside the Conda environment is 15.2.0.
