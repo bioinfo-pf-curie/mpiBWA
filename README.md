@@ -6,6 +6,7 @@ This software allows the alignment of high-throughput sequencing data from fastq
 
 * [Installation](docs/INSTALL.md)
 * [Documentation](docs/README.md)
+* [Tests](docs/README.md#tests)
 * [Credits](#credits)
 * [Acknowledgements](#acknowledgements)
 * [Release notes](CHANGELOG)
@@ -27,4 +28,3 @@ Contacts: [frederic.jarlier@curie.fr](mailto:frederic.jarlier@curie.fr]), [phili
 ## Citation
 
 Jarlier F, Joly N, Fedy N et al. QUARTIC: QUick pArallel algoRithms for high-Throughput sequencIng data proCessing. F1000Research 2020, 9:240 ([https://doi.org/10.12688/f1000research.22954.2](https://doi.org/10.12688/f1000research.22954.2))
-

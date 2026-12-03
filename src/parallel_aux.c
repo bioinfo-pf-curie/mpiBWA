@@ -37,6 +37,8 @@ The fact that you are presently reading this means that you have had knowledge o
 #include <assert.h>
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
+#include <stdint.h>
 #include <sys/stat.h>
 #include "utils.h"
 #include "fixmate.h"
@@ -53,9 +55,264 @@ The fact that you are presently reading this means that you have had knowledge o
 #define DATA_SIEVING_READ "enable"
 #define min(a,b) (a>=b?b:a)
 #define MAX_CHAR_SIZE 2048
+
+/* MPI_Send/MPI_Recv use int counts, so transfer large arrays in batches. */
+static void transfer_read_array(void *buffer, size_t count, size_t element_size,
+				MPI_Datatype datatype, int peer, int tag, int send)
+{
+	size_t offset = 0;
+	while (offset < count) {
+		int batch = count - offset > INT_MAX ? INT_MAX : (int)(count - offset);
+		char *part = (char *)buffer + offset * element_size;
+		if (send)
+			MPI_Send(part, batch, datatype, peer, tag, MPI_COMM_WORLD);
+		else
+			MPI_Recv(part, batch, datatype, peer, tag, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+		offset += (size_t)batch;
+	}
+}
+
+/* Use a fixed-width wire type even when ranks have different size_t types. */
+int mpi_transfer_size_t(size_t *buffer, size_t count, int peer, int tag,
+                        int send, MPI_Comm comm)
+{
+	uint64_t wire[1024];
+	size_t offset = 0;
+	while (offset < count) {
+		size_t remaining = count - offset;
+		int batch = remaining > 1024 ? 1024 : (int)remaining;
+		int i, result;
+		if (send) {
+			for (i = 0; i < batch; i++) {
+				wire[i] = (uint64_t)buffer[offset + i];
+				if ((size_t)wire[i] != buffer[offset + i]) {
+					fprintf(stderr, "size_t value exceeds uint64_t MPI wire format\n");
+					MPI_Abort(comm, 1);
+				}
+			}
+			result = MPI_Send(wire, batch, MPI_UINT64_T, peer, tag, comm);
+			if (result != MPI_SUCCESS) return result;
+		} else {
+			result = MPI_Recv(wire, batch, MPI_UINT64_T, peer, tag, comm, MPI_STATUS_IGNORE);
+			if (result != MPI_SUCCESS) return result;
+			for (i = 0; i < batch; i++) {
+				buffer[offset + i] = (size_t)wire[i];
+				if ((uint64_t)buffer[offset + i] != wire[i]) {
+					fprintf(stderr, "MPI wire value exceeds local size_t\n");
+					MPI_Abort(comm, 1);
+				}
+			}
+		}
+		offset += (size_t)batch;
+	}
+	return MPI_SUCCESS;
+}
 #define MAX_CHR_NAME_SIZE 200
 #define SMALL_STACK (1024*1024)
 #define BIG_STACK (1024*1024*512)
+
+int mpi_chunk_window_create(MPI_Win *win, int target, MPI_Comm comm)
+{
+	uint64_t *base, zero = 0;
+	int rank, result;
+	result = MPI_Comm_rank(comm, &rank);
+	if (result != MPI_SUCCESS) return result;
+	result = MPI_Win_allocate(sizeof(uint64_t), sizeof(uint64_t),
+	                          MPI_INFO_NULL, comm, &base, win);
+	if (result != MPI_SUCCESS) return result;
+	if (rank == target) {
+		result = MPI_Win_lock(MPI_LOCK_EXCLUSIVE, target, 0, *win);
+		if (result != MPI_SUCCESS) return result;
+		result = MPI_Put(&zero, 1, MPI_UINT64_T, target, 0, 1, MPI_UINT64_T, *win);
+		if (result != MPI_SUCCESS) {
+			MPI_Win_unlock(target, *win);
+			return result;
+		}
+		result = MPI_Win_unlock(target, *win);
+		if (result != MPI_SUCCESS) return result;
+	}
+	return MPI_Barrier(comm);
+}
+
+int mpi_claim_chunk(MPI_Win win, int target, uint64_t *chunk)
+{
+	uint64_t increment = 1;
+	int result, unlock_result;
+	result = MPI_Win_lock(MPI_LOCK_EXCLUSIVE, target, 0, win);
+	if (result != MPI_SUCCESS) return result;
+	result = MPI_Fetch_and_op(&increment, chunk, MPI_UINT64_T, target, 0, MPI_SUM, win);
+	unlock_result = MPI_Win_unlock(target, win);
+	return result == MPI_SUCCESS ? unlock_result : result;
+}
+
+/* BWA uses a sequence's global ordinal to break alignment ties. */
+int64_t *chunk_sequence_offsets(const size_t *first, const size_t *second,
+                                size_t count)
+{
+	uint64_t total = 0;
+	int64_t *offsets;
+	size_t i;
+	if (count > SIZE_MAX / sizeof(*offsets)) {
+		fprintf(stderr, "too many chunks for sequence offsets\n");
+		MPI_Abort(MPI_COMM_WORLD, 1);
+	}
+	offsets = malloc((count ? count : 1) * sizeof(*offsets));
+	if (!offsets) {
+		fprintf(stderr, "cannot allocate chunk sequence offsets\n");
+		MPI_Abort(MPI_COMM_WORLD, 1);
+	}
+	for (i = 0; i < count; i++) {
+		offsets[i] = (int64_t)total;
+		if ((uintmax_t)first[i] > (uintmax_t)INT64_MAX - total) {
+			fprintf(stderr, "chunk sequence count exceeds BWA's int64_t limit\n");
+			MPI_Abort(MPI_COMM_WORLD, 1);
+		}
+		total += (uint64_t)first[i];
+		if (second) {
+			if ((uintmax_t)second[i] > (uintmax_t)INT64_MAX - total) {
+				fprintf(stderr, "chunk sequence count exceeds BWA's int64_t limit\n");
+				MPI_Abort(MPI_COMM_WORLD, 1);
+			}
+			total += (uint64_t)second[i];
+		}
+	}
+	return offsets;
+}
+
+int mpi_bcast_size_t(size_t *buffer, size_t count, int root, MPI_Comm comm)
+{
+	uint64_t wire[1024];
+	size_t offset = 0;
+	int rank, result;
+
+	result = MPI_Comm_rank(comm, &rank);
+	if (result != MPI_SUCCESS) return result;
+	do {
+		size_t remaining = count - offset;
+		int batch = remaining > 1024 ? 1024 : (int)remaining;
+		int i;
+		if (rank == root) {
+			for (i = 0; i < batch; i++) {
+				wire[i] = (uint64_t)buffer[offset + i];
+				if ((size_t)wire[i] != buffer[offset + i]) {
+					fprintf(stderr, "size_t value exceeds uint64_t MPI wire format\n");
+					MPI_Abort(comm, 1);
+				}
+			}
+		}
+		result = MPI_Bcast(wire, batch, MPI_UINT64_T, root, comm);
+		if (result != MPI_SUCCESS) return result;
+		if (rank != root) {
+			for (i = 0; i < batch; i++) {
+				buffer[offset + i] = (size_t)wire[i];
+				if ((uint64_t)buffer[offset + i] != wire[i]) {
+					fprintf(stderr, "MPI broadcast value exceeds local size_t\n");
+					MPI_Abort(comm, 1);
+				}
+			}
+		}
+		offset += (size_t)batch;
+	} while (offset < count);
+	return MPI_SUCCESS;
+}
+
+int mpi_allgather_size_t(const size_t *sendbuf, int count, size_t *recvbuf,
+                         MPI_Comm comm)
+{
+	int ranks, result;
+	size_t i, total;
+	uint64_t *send_wire, *recv_wire;
+
+	result = MPI_Comm_size(comm, &ranks);
+	if (result != MPI_SUCCESS) return result;
+	if (count < 0 || (count != 0 && (size_t)ranks > SIZE_MAX / (size_t)count)) {
+		fprintf(stderr, "invalid size_t all-gather count\n");
+		MPI_Abort(comm, 1);
+	}
+	total = (size_t)ranks * (size_t)count;
+	if (total > SIZE_MAX / sizeof(uint64_t)) {
+		fprintf(stderr, "size_t all-gather buffer is too large\n");
+		MPI_Abort(comm, 1);
+	}
+	/* Allocate at least one element for MPI implementations requiring buffers. */
+	send_wire = malloc((count ? (size_t)count : 1) * sizeof(*send_wire));
+	recv_wire = malloc((total ? total : 1) * sizeof(*recv_wire));
+	if (!send_wire || !recv_wire) {
+		fprintf(stderr, "cannot allocate size_t all-gather buffers\n");
+		MPI_Abort(comm, 1);
+	}
+	for (i = 0; i < (size_t)count; i++) {
+		send_wire[i] = (uint64_t)sendbuf[i];
+		if ((size_t)send_wire[i] != sendbuf[i]) {
+			fprintf(stderr, "size_t value exceeds uint64_t MPI wire format\n");
+			MPI_Abort(comm, 1);
+		}
+	}
+	result = MPI_Allgather(send_wire, count, MPI_UINT64_T,
+	                       recv_wire, count, MPI_UINT64_T, comm);
+	if (result == MPI_SUCCESS) {
+		for (i = 0; i < total; i++) {
+			recvbuf[i] = (size_t)recv_wire[i];
+			if ((uint64_t)recvbuf[i] != recv_wire[i]) {
+				fprintf(stderr, "MPI wire value exceeds local size_t\n");
+				MPI_Abort(comm, 1);
+			}
+		}
+	}
+	free(send_wire);
+	free(recv_wire);
+	return result;
+}
+
+/* Gather the scalar contributions so unsigned overflow cannot be hidden by MPI_SUM. */
+int mpi_sum_size_t(const size_t *sendbuf, size_t *recvbuf, int root,
+                   int all_ranks, MPI_Comm comm)
+{
+	int ranks, rank, result, i;
+	uint64_t sum = 0, wire = (uint64_t)*sendbuf;
+	uint64_t *values = NULL;
+
+	result = MPI_Comm_size(comm, &ranks);
+	if (result != MPI_SUCCESS) return result;
+	result = MPI_Comm_rank(comm, &rank);
+	if (result != MPI_SUCCESS) return result;
+	if ((size_t)wire != *sendbuf) {
+		fprintf(stderr, "size_t value exceeds uint64_t MPI wire format\n");
+		MPI_Abort(comm, 1);
+	}
+	if (all_ranks || rank == root) {
+		if ((size_t)ranks > SIZE_MAX / sizeof(*values)) {
+			fprintf(stderr, "size_t reduction buffer is too large\n");
+			MPI_Abort(comm, 1);
+		}
+		values = malloc((size_t)ranks * sizeof(*values));
+		if (!values) {
+			fprintf(stderr, "cannot allocate size_t reduction buffer\n");
+			MPI_Abort(comm, 1);
+		}
+	}
+	if (all_ranks)
+		result = MPI_Allgather(&wire, 1, MPI_UINT64_T, values, 1, MPI_UINT64_T, comm);
+	else
+		result = MPI_Gather(&wire, 1, MPI_UINT64_T, values, 1, MPI_UINT64_T, root, comm);
+	if (result == MPI_SUCCESS && (all_ranks || rank == root)) {
+		for (i = 0; i < ranks; i++) {
+			uint64_t value = values[i];
+			if (value > UINT64_MAX - sum) {
+				fprintf(stderr, "size_t MPI reduction exceeds uint64_t\n");
+				MPI_Abort(comm, 1);
+			}
+			sum += value;
+		}
+		*recvbuf = (size_t)sum;
+		if ((uint64_t)*recvbuf != sum) {
+			fprintf(stderr, "size_t MPI reduction exceeds local size_t\n");
+			MPI_Abort(comm, 1);
+		}
+	}
+	free(values);
+	return result;
+}
 
 #ifdef TIMING
 #define xfprintf fprintf
@@ -862,8 +1119,8 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 				size_t *chunk_count){
 	
 	//non MPI related resources
-	int nb_reads_to_send	= 0;
-	int nb_reads_to_recv	= 0;
+	size_t nb_reads_to_send	= 0;
+	size_t nb_reads_to_recv	= 0;
 	int reads_type_to_send	= 0; 	// use to know if we shall send forward (0) or backward (1)
 	int reads_type_to_recv	= 0; 	// use to know if we shall recieve forward (0) or backward (1)
 	int *sizes_to_send	= NULL;
@@ -897,45 +1154,15 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 	if (rank_num > 0){
 		// we wait the previous rank to send the final size chunk
 		// and offset of the chunk
-		MPI_Recv(&bases_previous_chunk,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num - 1,
-				0,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		mpi_transfer_size_t(&bases_previous_chunk, 1, rank_num - 1, 0, 0, MPI_COMM_WORLD);
 
-		MPI_Recv(&offset_previous_chunk,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num - 1,
-				1,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		mpi_transfer_size_t(&offset_previous_chunk, 1, rank_num - 1, 1, 0, MPI_COMM_WORLD);
 
-		MPI_Recv(&offset_previous_chunk_2,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num - 1,
-				2,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		mpi_transfer_size_t(&offset_previous_chunk_2, 1, rank_num - 1, 2, 0, MPI_COMM_WORLD);
 
-		MPI_Recv(&size_previous_chunk,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num - 1,
-				3,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		mpi_transfer_size_t(&size_previous_chunk, 1, rank_num - 1, 3, 0, MPI_COMM_WORLD);
 
-		MPI_Recv(&size_previous_chunk_2,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num - 1,
-				4,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		mpi_transfer_size_t(&size_previous_chunk_2, 1, rank_num - 1, 4, 0, MPI_COMM_WORLD);
 
 		//we send the type or reads we are going to send
 		MPI_Recv(&reads_type_to_recv,
@@ -947,13 +1174,7 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 				MPI_STATUS_IGNORE);
 
 		//we send the size of the vector for the recieving part
-		MPI_Recv(&nb_reads_to_recv,
-				1,
-				MPI_INT,
-				rank_num - 1,
-				6,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		mpi_transfer_size_t(&nb_reads_to_recv, 1, rank_num - 1, 6, 0, MPI_COMM_WORLD);
 
 		if ( reads_type_to_recv == 0){
 			//we recieve for forward reads part
@@ -966,58 +1187,34 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 			reads_recieved_2 	= nb_reads_to_recv;
 		}
 
+		if (nb_reads_to_recv > SIZE_MAX / sizeof(size_t) ||
+		    nb_reads_to_recv > SIZE_MAX / sizeof(int)) {
+			fprintf(stderr, "received read count exceeds local allocation limits\n");
+			MPI_Abort(MPI_COMM_WORLD, 1);
+		}
 		//here we malloc the size
 		sizes_to_recv 		= realloc(sizes_to_recv, nb_reads_to_recv * sizeof(int));
 		bytes_to_recv 		= realloc(bytes_to_recv, nb_reads_to_recv * sizeof(size_t));
 		offsets_to_recv 	= realloc(offsets_to_recv, nb_reads_to_recv * sizeof(size_t));
 
-		assert(sizes_to_recv != NULL);
-		assert(bytes_to_recv != NULL);
-		assert(offsets_to_recv != NULL);
+		assert(nb_reads_to_recv == 0 || sizes_to_recv != NULL);
+		assert(nb_reads_to_recv == 0 || bytes_to_recv != NULL);
+		assert(nb_reads_to_recv == 0 || offsets_to_recv != NULL);
 
 		//we send the vector of offsets to the next rank
-		MPI_Recv(offsets_to_recv,
-				nb_reads_to_recv,
-				MPI_LONG_LONG_INT,
-				rank_num - 1,
-				7,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		mpi_transfer_size_t(offsets_to_recv, nb_reads_to_recv, rank_num - 1, 7, 0, MPI_COMM_WORLD);
 
 		//we send the vector of sizes to the next rank
-		MPI_Recv(sizes_to_recv,
-				nb_reads_to_recv,
-				MPI_INT,
-				rank_num - 1,
-				8,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		transfer_read_array(sizes_to_recv, nb_reads_to_recv, sizeof(int),
+				MPI_INT, rank_num - 1, 8, 0);
 
-		MPI_Recv(bytes_to_recv,
-				nb_reads_to_recv,
-				MPI_LONG_LONG_INT,
-				rank_num - 1,
-				9,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		mpi_transfer_size_t(bytes_to_recv, nb_reads_to_recv, rank_num - 1, 9, 0, MPI_COMM_WORLD);
 
 		// we send read1 and read2
 		// number of reads already parsed
-		MPI_Recv(&read1,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num - 1,
-				10,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		mpi_transfer_size_t(&read1, 1, rank_num - 1, 10, 0, MPI_COMM_WORLD);
 
-		MPI_Recv(&read2,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num - 1,
-				11,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		mpi_transfer_size_t(&read2, 1, rank_num - 1, 11, 0, MPI_COMM_WORLD);
 
 	}
 
@@ -1146,7 +1343,7 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 
 			// when we reached the number of reads recieved
 			// we switch of vector and pass to the local vector
-			if (nb_reads_to_recv >= 0 && counter_tmp == (size_t)nb_reads_to_recv){
+			if (counter_tmp == nb_reads_to_recv){
 
 				if ( reads_type_to_recv == 0){
 					p_offset	= local_read_offsets;
@@ -1212,7 +1409,7 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 	} // end else
 	
 
-	if ( rank_num == (proc_num - 1) ){
+	if (rank_num == (proc_num - 1) && read1 > 0) {
 
 		// we complete the last chunk
 		// with the last reads
@@ -1242,40 +1439,15 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 	if (rank_num < (proc_num -1)){
 
 		//we send to rank + 1
-		MPI_Send(&counter_bases,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num + 1,
-				0,
-				MPI_COMM_WORLD);
+		mpi_transfer_size_t(&counter_bases, 1, rank_num + 1, 0, 1, MPI_COMM_WORLD);
 
-		MPI_Send(&begin_offset,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num + 1,
-				1,
-				MPI_COMM_WORLD);
+		mpi_transfer_size_t(&begin_offset, 1, rank_num + 1, 1, 1, MPI_COMM_WORLD);
 
-		MPI_Send(&begin_offset_2,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num + 1,
-				2,
-				MPI_COMM_WORLD);
+		mpi_transfer_size_t(&begin_offset_2, 1, rank_num + 1, 2, 1, MPI_COMM_WORLD);
 
-		MPI_Send(&bytes_in_chunk,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num + 1,
-				3,
-				MPI_COMM_WORLD);
+		mpi_transfer_size_t(&bytes_in_chunk, 1, rank_num + 1, 3, 1, MPI_COMM_WORLD);
 
-		MPI_Send(&bytes_in_chunk_2,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num + 1,
-				4,
-				MPI_COMM_WORLD);
+		mpi_transfer_size_t(&bytes_in_chunk_2, 1, rank_num + 1, 4, 1, MPI_COMM_WORLD);
 
 		//we send the type or reads we are going to send
 		MPI_Send(&reads_type_to_send,
@@ -1286,12 +1458,7 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 				MPI_COMM_WORLD);
 
 		// we send the size of the vector for the recieving part
-		MPI_Send(&nb_reads_to_send,
-				1,
-				MPI_INT,
-				rank_num + 1,
-				6,
-				MPI_COMM_WORLD);
+		mpi_transfer_size_t(&nb_reads_to_send, 1, rank_num + 1, 6, 1, MPI_COMM_WORLD);
 
 		if ( reads_type_to_send == 0){
 			offsets_to_send	= local_read_offsets + local_read_min - reads_recieved;
@@ -1305,43 +1472,19 @@ void find_chunks_info_trim(	size_t *begin_offset_chunk,
 		}
 		// we send the vector of offsets to the next rank
 
-		MPI_Send(offsets_to_send,
-				nb_reads_to_send,
-				MPI_LONG_LONG_INT,
-				rank_num + 1,
-				7,
-				MPI_COMM_WORLD);
+		mpi_transfer_size_t(offsets_to_send, nb_reads_to_send, rank_num + 1, 7, 1, MPI_COMM_WORLD);
 
 		//we send the vector of sizes to the next rank
-		MPI_Send(sizes_to_send,
-				nb_reads_to_send,
-				MPI_INT,
-				rank_num + 1,
-				8,
-				MPI_COMM_WORLD);
+		transfer_read_array(sizes_to_send, nb_reads_to_send, sizeof(int),
+				MPI_INT, rank_num + 1, 8, 1);
 
-		MPI_Send(bytes_to_send,
-				nb_reads_to_send,
-				MPI_LONG_LONG_INT,
-				rank_num + 1,
-				9,
-				MPI_COMM_WORLD);
+		mpi_transfer_size_t(bytes_to_send, nb_reads_to_send, rank_num + 1, 9, 1, MPI_COMM_WORLD);
 
 		// we send read1 and read2
 		// number of reads already parsed
-		MPI_Send(&read1,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num + 1,
-				10,
-				MPI_COMM_WORLD);
+		mpi_transfer_size_t(&read1, 1, rank_num + 1, 10, 1, MPI_COMM_WORLD);
 
-		MPI_Send(&read2,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num + 1,
-				11,
-				MPI_COMM_WORLD);
+		mpi_transfer_size_t(&read2, 1, rank_num + 1, 11, 1, MPI_COMM_WORLD);
 
 	}
 
@@ -1366,8 +1509,8 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 			size_t *chunk_count){
 
 	//non MPI related resources	
-	int nb_reads_to_send		= 0;
-	int nb_reads_to_recv		= 0;
+	size_t nb_reads_to_send		= 0;
+	size_t nb_reads_to_recv		= 0;
 	int reads_type_to_send		= 0; 	// use to know if we shall send forward (0) or backward (1)
 	int reads_type_to_recv		= 0; 	// use to know if we shall recieve forward (0) or backward (1)
 	int *sizes_to_send		= NULL;
@@ -1397,29 +1540,11 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 	if (rank_num > 0){
 		// we wait the previous rank to send the final size chunk
 		// and offset of the chunk
-		MPI_Recv(&bases_previous_chunk,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num - 1,
-				0,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		mpi_transfer_size_t(&bases_previous_chunk, 1, rank_num - 1, 0, 0, MPI_COMM_WORLD);
 
-		MPI_Recv(&offset_previous_chunk,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num - 1,
-				1,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		mpi_transfer_size_t(&offset_previous_chunk, 1, rank_num - 1, 1, 0, MPI_COMM_WORLD);
 
-		MPI_Recv(&size_previous_chunk,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num - 1,
-				2,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		mpi_transfer_size_t(&size_previous_chunk, 1, rank_num - 1, 2, 0, MPI_COMM_WORLD);
 
 		//we send the type or reads we are going to send
 		MPI_Recv(&reads_type_to_recv,
@@ -1431,61 +1556,37 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 				MPI_STATUS_IGNORE);
 
 		//we send the size of the vector for the recieving part
-		MPI_Recv(&nb_reads_to_recv,
-				1,
-				MPI_INT,
-				rank_num - 1,
-				4,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		mpi_transfer_size_t(&nb_reads_to_recv, 1, rank_num - 1, 4, 0, MPI_COMM_WORLD);
 
 		//we recieve for forward reads part
 		reads_recieved 		= nb_reads_to_recv;
 		
+		if (nb_reads_to_recv > SIZE_MAX / sizeof(size_t) ||
+		    nb_reads_to_recv > SIZE_MAX / sizeof(int)) {
+			fprintf(stderr, "received read count exceeds local allocation limits\n");
+			MPI_Abort(MPI_COMM_WORLD, 1);
+		}
 		//here we malloc the size
 		sizes_to_recv 		= realloc(sizes_to_recv, nb_reads_to_recv * sizeof(int));
 		bytes_to_recv 		= realloc(bytes_to_recv, nb_reads_to_recv * sizeof(size_t));
 		offsets_to_recv 	= realloc(offsets_to_recv, nb_reads_to_recv * sizeof(size_t));
 
-		assert(sizes_to_recv != NULL);
-		assert(bytes_to_recv != NULL);
-		assert(offsets_to_recv != NULL);
+		assert(nb_reads_to_recv == 0 || sizes_to_recv != NULL);
+		assert(nb_reads_to_recv == 0 || bytes_to_recv != NULL);
+		assert(nb_reads_to_recv == 0 || offsets_to_recv != NULL);
 
 		//we send the vector of offsets to the next rank
-		MPI_Recv(offsets_to_recv,
-				nb_reads_to_recv,
-				MPI_LONG_LONG_INT,
-				rank_num - 1,
-				5,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		mpi_transfer_size_t(offsets_to_recv, nb_reads_to_recv, rank_num - 1, 5, 0, MPI_COMM_WORLD);
 
 		//we send the vector of sizes to the next rank
-		MPI_Recv(sizes_to_recv,
-				nb_reads_to_recv,
-				MPI_INT,
-				rank_num - 1,
-				6,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		transfer_read_array(sizes_to_recv, nb_reads_to_recv, sizeof(int),
+				MPI_INT, rank_num - 1, 6, 0);
 
-		MPI_Recv(bytes_to_recv,
-				nb_reads_to_recv,
-				MPI_LONG_LONG_INT,
-				rank_num - 1,
-				7,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		mpi_transfer_size_t(bytes_to_recv, nb_reads_to_recv, rank_num - 1, 7, 0, MPI_COMM_WORLD);
 
 		// we send read1 and read2
 		// number of reads already parsed
-		MPI_Recv(&read1,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num - 1,
-				8,
-				MPI_COMM_WORLD,
-				MPI_STATUS_IGNORE);
+		mpi_transfer_size_t(&read1, 1, rank_num - 1, 8, 0, MPI_COMM_WORLD);
 
 	}
 
@@ -1566,7 +1667,7 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 
 			// when we reached the number of reads recieved
 			// we switch of vector and pass to the local vector
-			if (nb_reads_to_recv >= 0 && counter_tmp == (size_t)nb_reads_to_recv){
+			if (counter_tmp == nb_reads_to_recv){
 
 					p_offset	= local_read_offsets;
 					p_sizes		= local_read_size;
@@ -1612,7 +1713,7 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 	} // end else
 	
 
-	if ( rank_num == (proc_num - 1) ){
+	if (rank_num == (proc_num - 1) && read1 > 0) {
 
 		// we complete the last chunk
 		// with the last reads
@@ -1637,26 +1738,11 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 	if (rank_num < (proc_num -1)){
 
 		//we send to rank + 1
-		MPI_Send(&counter_bases,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num + 1,
-				0,
-				MPI_COMM_WORLD);
+		mpi_transfer_size_t(&counter_bases, 1, rank_num + 1, 0, 1, MPI_COMM_WORLD);
 
-		MPI_Send(&begin_offset,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num + 1,
-				1,
-				MPI_COMM_WORLD);
+		mpi_transfer_size_t(&begin_offset, 1, rank_num + 1, 1, 1, MPI_COMM_WORLD);
 
-		MPI_Send(&bytes_in_chunk,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num + 1,
-				2,
-				MPI_COMM_WORLD);
+		mpi_transfer_size_t(&bytes_in_chunk, 1, rank_num + 1, 2, 1, MPI_COMM_WORLD);
 
 		//we send the type or reads we are going to send
 		MPI_Send(&reads_type_to_send,
@@ -1667,12 +1753,7 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 				MPI_COMM_WORLD);
 
 		// we send the size of the vector for the recieving part
-		MPI_Send(&nb_reads_to_send,
-				1,
-				MPI_INT,
-				rank_num + 1,
-				4,
-				MPI_COMM_WORLD);
+		mpi_transfer_size_t(&nb_reads_to_send, 1, rank_num + 1, 4, 1, MPI_COMM_WORLD);
 
 		if ( reads_type_to_send == 0){
 			offsets_to_send	= local_read_offsets + local_read_min - reads_recieved;
@@ -1681,41 +1762,81 @@ void find_chunks_info(  size_t *begin_offset_chunk,
 		}
 		// we send the vector of offsets to the next rank
 
-		MPI_Send(offsets_to_send,
-				nb_reads_to_send,
-				MPI_LONG_LONG_INT,
-				rank_num + 1,
-				5,
-				MPI_COMM_WORLD);
+		mpi_transfer_size_t(offsets_to_send, nb_reads_to_send, rank_num + 1, 5, 1, MPI_COMM_WORLD);
 
 		//we send the vector of sizes to the next rank
-		MPI_Send(sizes_to_send,
-				nb_reads_to_send,
-				MPI_INT,
-				rank_num + 1,
-				6,
-				MPI_COMM_WORLD);
+		transfer_read_array(sizes_to_send, nb_reads_to_send, sizeof(int),
+				MPI_INT, rank_num + 1, 6, 1);
 
-		MPI_Send(bytes_to_send,
-				nb_reads_to_send,
-				MPI_LONG_LONG_INT,
-				rank_num + 1,
-				7,
-				MPI_COMM_WORLD);
+		mpi_transfer_size_t(bytes_to_send, nb_reads_to_send, rank_num + 1, 7, 1, MPI_COMM_WORLD);
 
 		// we send read1 and read2
 		// number of reads already parsed
-		MPI_Send(&read1,
-				1,
-				MPI_LONG_LONG_INT,
-				rank_num + 1,
-				8,
-				MPI_COMM_WORLD);
+		mpi_transfer_size_t(&read1, 1, rank_num + 1, 8, 1, MPI_COMM_WORLD);
 	}
 
 	free(sizes_to_recv);
 	free(bytes_to_recv);
 	free(offsets_to_recv);
+}
+
+/* The serialized index embeds pointers. Keep those structures private to each
+ * rank, while pointing their large read-only arrays into the shared window. */
+static void shared_mem2idx(int64_t length, uint8_t *mem, bwaidx_t *index)
+{
+	int64_t offset = 0;
+	int i;
+	bwt_t *bwt = malloc(sizeof(*bwt));
+	bntseq_t *bns = malloc(sizeof(*bns));
+	if (!bwt || !bns) {
+		fprintf(stderr, "cannot allocate private index metadata\n");
+		MPI_Abort(MPI_COMM_WORLD, 1);
+	}
+	memcpy(bwt, mem + offset, sizeof(*bwt));
+	offset += sizeof(*bwt);
+	bwt->bwt = (uint32_t *)(mem + offset);
+	offset += bwt->bwt_size * 4;
+	bwt->sa = (bwtint_t *)(mem + offset);
+	offset += bwt->n_sa * sizeof(bwtint_t);
+
+	memcpy(bns, mem + offset, sizeof(*bns));
+	offset += sizeof(*bns);
+	bns->ambs = (bntamb1_t *)(mem + offset);
+	offset += bns->n_holes * sizeof(bntamb1_t);
+	if (bns->n_seqs < 0 || (size_t)bns->n_seqs > SIZE_MAX / sizeof(*bns->anns)) {
+		fprintf(stderr, "invalid sequence count in shared index\n");
+		MPI_Abort(MPI_COMM_WORLD, 1);
+	}
+	bns->anns = malloc((bns->n_seqs ? (size_t)bns->n_seqs : 1) * sizeof(*bns->anns));
+	if (!bns->anns) {
+		fprintf(stderr, "cannot allocate private sequence metadata\n");
+		MPI_Abort(MPI_COMM_WORLD, 1);
+	}
+	memcpy(bns->anns, mem + offset, (size_t)bns->n_seqs * sizeof(*bns->anns));
+	offset += (int64_t)bns->n_seqs * sizeof(*bns->anns);
+	for (i = 0; i < bns->n_seqs; i++) {
+		bns->anns[i].name = (char *)(mem + offset);
+		offset += strlen(bns->anns[i].name) + 1;
+		bns->anns[i].anno = (char *)(mem + offset);
+		offset += strlen(bns->anns[i].anno) + 1;
+	}
+	index->bwt = bwt;
+	index->bns = bns;
+	index->pac = mem + offset;
+	offset += bns->l_pac / 4 + 1;
+	if (offset != length) {
+		fprintf(stderr, "invalid shared index length\n");
+		MPI_Abort(MPI_COMM_WORLD, 1);
+	}
+	index->l_mem = length;
+	index->mem = mem;
+}
+
+void free_shared_index_metadata(bwaidx_t *index)
+{
+	free(index->bns->anns);
+	free(index->bns);
+	free(index->bwt);
 }
 
 ///Function used to map the reference genome whiwh will be used in the alignment.
@@ -1731,14 +1852,14 @@ void map_indexes(char *file_map, int *count, bwaidx_t *indix, int *ignore_alt, M
 	MPI_File fh_map; //file handle 
 	MPI_Status status; 
 	MPI_Info win_info; //information about the shared memory window
-	MPI_Aint size_shr;
+	MPI_Aint size_shr, map_size_aint;
 	MPI_Comm comm_shr; //new commmunicator
 	MPI_Offset size_map, m, size_tot; //offsets
 
 	//non MPI related resources
 	uint8_t *a,*addr,*addr_map;
 	int rank_shr;	
-	int res, c;
+	int res, c, disp_unit;
 	//int bef,aft;
 
 	MPI_Info_create(&win_info);
@@ -1758,6 +1879,19 @@ void map_indexes(char *file_map, int *count, bwaidx_t *indix, int *ignore_alt, M
 	assert(res == MPI_SUCCESS);
 	res = MPI_File_get_size(fh_map, &size_map);
 	assert(res == MPI_SUCCESS);
+	/* The mapping is addressed locally and decoded with signed 64-bit offsets. */
+	if (size_map <= 0 ||
+	    (uintmax_t)size_map > (uintmax_t)SIZE_MAX ||
+	    (uintmax_t)size_map > (uintmax_t)PTRDIFF_MAX ||
+	    (uintmax_t)size_map > (uintmax_t)INT64_MAX) {
+		fprintf(stderr, "index file %s has an unsupported size\n", file_map);
+		MPI_Abort(MPI_COMM_WORLD, 1);
+	}
+	map_size_aint = (MPI_Aint)size_map;
+	if (map_size_aint < 0 || (uintmax_t)map_size_aint != (uintmax_t)size_map) {
+		fprintf(stderr, "index file %s is too large for an MPI shared window\n", file_map);
+		MPI_Abort(MPI_COMM_WORLD, 1);
+	}
 	#ifdef OPEN_MPI
                 if (strcmp(shared_mem, "numa") == 0)
                         res = MPI_Comm_split_type(MPI_COMM_WORLD, OMPI_COMM_TYPE_NUMA, 0, MPI_INFO_NULL, &comm_shr);
@@ -1790,13 +1924,20 @@ void map_indexes(char *file_map, int *count, bwaidx_t *indix, int *ignore_alt, M
 	assert(res == MPI_SUCCESS);
 	res = MPI_Comm_rank(comm_shr, &rank_shr);
 	assert(res == MPI_SUCCESS);
-	size_shr = (rank_shr == 0) ? size_map : 0;
+	size_shr = (rank_shr == 0) ? map_size_aint : 0;
 	res = MPI_Win_allocate_shared(size_shr, sizeof(char), win_info, comm_shr, &addr, win_shr);
 	assert(res == MPI_SUCCESS);
 	MPI_Info_free(&win_info);
-	res = MPI_Win_shared_query(*win_shr, MPI_PROC_NULL, &size_shr, &res, &addr_map);
+	res = MPI_Win_shared_query(*win_shr, 0, &size_shr, &disp_unit, &addr_map);
 	assert(res == MPI_SUCCESS);
+	if (size_shr < map_size_aint || addr_map == NULL) {
+		fprintf(stderr, "shared window is too small for index file %s\n", file_map);
+		MPI_Abort(MPI_COMM_WORLD, 1);
+	}
 
+	/* Publish the loaded index before any rank reads the shared memory. */
+	res = MPI_Win_lock_all(0, *win_shr);
+	assert(res == MPI_SUCCESS);
 	//fill this window with the information from the file
 	m = size_map; a = addr_map; size_tot = 0;
 	while (rank_shr == 0 && m > 0) {
@@ -1812,14 +1953,22 @@ void map_indexes(char *file_map, int *count, bwaidx_t *indix, int *ignore_alt, M
 		}
 		m -= *count; a += *count; size_tot += *count; }
 	assert(size_tot == 0 || size_tot == size_map);
-	res = MPI_Win_fence(0, *win_shr);
+	res = MPI_Win_sync(*win_shr);
 	assert(res == MPI_SUCCESS);
-	bwa_mem2idx(size_map, addr_map, indix);
+	res = MPI_Barrier(comm_shr);
+	assert(res == MPI_SUCCESS);
+	res = MPI_Win_sync(*win_shr);
+	assert(res == MPI_SUCCESS);
+	res = MPI_Win_unlock_all(*win_shr);
+	assert(res == MPI_SUCCESS);
+	shared_mem2idx(size_map, addr_map, indix);
 	if (*ignore_alt)
 		for (c = 0; c < (*indix).bns->n_seqs; ++c)
 		(*indix).bns->anns[c].is_alt = 0;
 
 	res = MPI_File_close(&fh_map);
+	assert(res == MPI_SUCCESS);
+	res = MPI_Comm_free(&comm_shr);
 	assert(res == MPI_SUCCESS);
 
 }
@@ -2780,22 +2929,31 @@ void *pread_fastq_chunck(void *thread_arg ){
     MPI_Status status;
     int res, count;
 
-    size_t size2read = total_size / (size_t)num_thread;
-    size_t rest      = total_size % (size_t)size2read;
+    if (num_thread <= 0 || thread_id < 0 || thread_id >= num_thread) {
+        fprintf(stderr, "invalid FASTQ read thread partition\n");
+        MPI_Abort(MPI_COMM_WORLD, 1);
+    }
+    size_t quotient = total_size / (size_t)num_thread;
+    size_t remainder = total_size % (size_t)num_thread;
+    size_t offset_in_buffer = (size_t)thread_id * quotient +
+                              min((size_t)thread_id, remainder);
+    size_t size2read = quotient + ((size_t)thread_id < remainder);
+    size_t bytes_read = 0;
 
-    //size_t offset_th_read   = begin_offset + (thread_id)*size2read;
-    size_t offset_in_buffer = (thread_id)*size2read;
-
-    size_t offset_thr = begin_offset + (thread_id)*size2read;
-    
-    if (thread_id == (num_thread - 1)) size2read +=rest;
-   
-    //pread(fd, buffer + offset_in_buffer, size2read, offset_thr);
-    res = MPI_File_read_at(fd, offset_thr, buffer + offset_in_buffer, size2read, MPI_CHAR, &status);      
-    assert(res == MPI_SUCCESS);
-    res = MPI_Get_count(&status, MPI_CHAR, &count);
-    assert(res == MPI_SUCCESS);
-    assert(count == (int)size2read);
+    while (bytes_read < size2read) {
+        size_t remaining = size2read - bytes_read;
+        int batch = remaining > INT_MAX ? INT_MAX : (int)remaining;
+        res = MPI_File_read_at(fd, (MPI_Offset)(begin_offset + offset_in_buffer + bytes_read),
+                               buffer + offset_in_buffer + bytes_read, batch, MPI_CHAR, &status);
+        assert(res == MPI_SUCCESS);
+        res = MPI_Get_count(&status, MPI_CHAR, &count);
+        assert(res == MPI_SUCCESS);
+        if (count != batch) {
+            fprintf(stderr, "unexpected short FASTQ read\n");
+            MPI_Abort(MPI_COMM_WORLD, 1);
+        }
+        bytes_read += (size_t)count;
+    }
     return 0;
 }
 /*

@@ -1,6 +1,8 @@
 #ifndef PARALLEL_AUX_H
 #define PARALLEL_AUX_H
 
+#include <stdint.h>
+
 #define _GNU_SOURCE
 
 #ifdef HAVE_CONFIG_H
@@ -31,6 +33,19 @@ void push_queue(struct queue_root* queue, char *contents);
 char* pop_queue(struct queue_root* queue);
 int size_queue(struct queue_root* queue);
 size_t size_to_write_queue(struct queue_root* queue);
+
+int mpi_allgather_size_t(const size_t *sendbuf, int count, size_t *recvbuf,
+                         MPI_Comm comm);
+int mpi_sum_size_t(const size_t *sendbuf, size_t *recvbuf, int root,
+                   int all_ranks, MPI_Comm comm);
+int mpi_bcast_size_t(size_t *buffer, size_t count, int root, MPI_Comm comm);
+int mpi_transfer_size_t(size_t *buffer, size_t count, int peer, int tag,
+                        int send, MPI_Comm comm);
+int mpi_chunk_window_create(MPI_Win *win, int target, MPI_Comm comm);
+int mpi_claim_chunk(MPI_Win win, int target, uint64_t *chunk);
+int64_t *chunk_sequence_offsets(const size_t *first, const size_t *second,
+                                size_t count);
+void free_shared_index_metadata(bwaidx_t *index);
 
 void init_goff(size_t *goff, MPI_File mpi_filed, size_t fsize,int numproc);
 void find_process_starting_offset(size_t *goff, size_t size, char* file_to_read, int proc_num, int rank_num);

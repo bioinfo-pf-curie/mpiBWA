@@ -2,6 +2,25 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <limits.h>
+#include <stdio.h>
+#include <string.h>
+#include <mpi.h>
+#include "thread_create.h"
+
+void checked_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
+                            void *(*worker)(void *), void *arg)
+{
+	int error = pthread_create(thread, attr, worker, arg);
+	if (error != 0) {
+		int initialized = 0, finalized = 0;
+		fprintf(stderr, "pthread_create failed: %s (%d)\n", strerror(error), error);
+		fflush(stderr);
+		if (MPI_Initialized(&initialized) == MPI_SUCCESS && initialized &&
+		    MPI_Finalized(&finalized) == MPI_SUCCESS && !finalized)
+			MPI_Abort(MPI_COMM_WORLD, 1);
+		abort();
+	}
+}
 
 /************
  * kt_for() *
@@ -56,7 +75,7 @@ void kt_for(int n_threads, void (*func)(void*,long,int), void *data, long n)
 	tid = (pthread_t*)alloca(n_threads * sizeof(pthread_t));
 	for (i = 0; i < n_threads; ++i)
 		t.w[i].t = &t, t.w[i].i = i;
-	for (i = 0; i < n_threads; ++i) pthread_create(&tid[i], 0, ktf_worker, &t.w[i]);
+	for (i = 0; i < n_threads; ++i) checked_pthread_create(&tid[i], 0, ktf_worker, &t.w[i]);
 	for (i = 0; i < n_threads; ++i) pthread_join(tid[i], 0);
 }
 
@@ -139,7 +158,7 @@ void kt_pipeline(int n_threads, void *(*func)(void*, int, void*), void *shared_d
 	}
 
 	tid = (pthread_t*)alloca(n_threads * sizeof(pthread_t));
-	for (i = 0; i < n_threads; ++i) pthread_create(&tid[i], 0, ktp_worker, &aux.workers[i]);
+	for (i = 0; i < n_threads; ++i) checked_pthread_create(&tid[i], 0, ktp_worker, &aux.workers[i]);
 	for (i = 0; i < n_threads; ++i) pthread_join(tid[i], 0);
 
 	pthread_mutex_destroy(&aux.mutex);

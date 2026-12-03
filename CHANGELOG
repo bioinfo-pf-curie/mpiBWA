@@ -1,12 +1,13 @@
 version-1.7.1
 
-    - fix a reproducibility issue (isssue Reproducibility issue with bwamem 1.9 #85)
-    - fix multithreading call (issue review multi-threading part #83)
-    - fix portability issue (issue Remove MPI size_t communications #82, Code review #81)
+    - fix a reproducibility issue (isssue #85)
+    - fix multithreading call (issue #83)
+    - fix portability issue (issue #82, #81)
+    - change reference genome for tests to add coverage (issue #86)
 
-    The versions used for the tests were:
+    Version tools:
 
-    GCC via Conda mpicc: 15.3.0
+GCC via Conda mpicc: 15.3.0
     Open MPI: 5.0.11
     Valgrind: 3.28.0
     The system GCC outside the Conda environment is 15.2.0.

@@ -1,6 +1,7 @@
 # Documentation
 
 * [Installation](#installation)
+* [Tests](#tests)
 * [Prerequisites](#prerequisites)
 * [Usage](#usage)
     * [mpiBWAIdx](#mpibwaidx)
@@ -27,6 +28,41 @@
 ## Installation
 
 Follow the [Installation](INSTALL.md) guidelines to compile and install `mpiBWA`.
+
+## Tests
+
+The test suite includes MPI helper tests and alignment integration tests. From a
+fresh Git checkout, configure the project and run both suites from the repository
+root:
+
+```sh
+autoreconf -fi
+./configure
+make test
+```
+
+`make test` builds the project and runs `make check`; after building, you can
+also run `make check` directly. The tests require an MPI compiler and launcher,
+GNU Make, Bash, `awk`, `sort`, `gzip`, and `timeout`. The MPI implementation
+must support `MPI_THREAD_MULTIPLE`. The integration tests also require
+**BWA-MEM 0.7.19** for reference alignments. Set `BWA` if it is not on your
+`PATH`, for example:
+
+```sh
+BWA=/path/to/bwa make test
+```
+
+With the `mpibwamem-mpi` Conda environment, the equivalent command is:
+
+```sh
+conda run -n mpibwamem-mpi env BWA=/path/to/bwa make test
+```
+
+The integration suite is skipped if BWA or the MPI launcher is unavailable;
+the helper suite is skipped if the launcher is unavailable. Check the final
+summary for `PASS`, `FAIL`, and `SKIP` rather than assuming a successful
+command ran both suites. For configuration options, test cases, and
+troubleshooting information, see the [test documentation](../tests/README.md).
 
 ## Prerequisites
 
@@ -391,5 +427,4 @@ This work is based on the original bwa aligner ([Burrow-Wheeler Aligner for shor
 Shared memory with MPI:
 
 * Latham R. et al. [Implementing MPI-IO Atomic Mode and Shared File Pointers Using MPI One-Sided Communication](https://journals.sagepub.com/doi/abs/10.1177/1094342007077859), 2007.
-
 
