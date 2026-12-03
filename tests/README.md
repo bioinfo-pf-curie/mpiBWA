@@ -1,5 +1,22 @@
 # Tests
 
+> **Local GRCh38 adaptation:** `tests/Makefile` currently expects the
+> three-chromosome GRCh38 FASTA and its BWA index in
+> `examples/data/grch38-three-chromosomes.tar.gz`. It expects chromosomes
+> named `chr19`, `chr20`, and `chr21`; the original bundled reference is not
+> used. This large archive is local data and is not included in the repository.
+> The sequences are 10 Mb GRCh38 windows selected using the bundled reads:
+> chr19:20,000,001–30,000,000, chr20:30,000,001–40,000,000, and
+> chr21:10,000,001–20,000,000 (1-based inclusive). Their FASTA coordinates
+> start at 1, so they are not whole chromosomes or genome-coordinate references.
+>
+> To repeat the run, use BWA 0.7.19 and allow extra time, for example:
+>
+> ```sh
+> conda run -n mpibwamem-mpi env BWA=/tmp/opencode/bwa-0.7.19/bwa \
+>   TMPDIR=/tmp/opencode MPIBWA_TEST_KEEP=1 MPIBWA_TEST_TIMEOUT=1800 make check
+> ```
+
 `make check` runs two suites: the MPI helper tests and the alignment
 integration tests. The helpers test individual operations; the integration
 suite exercises the executables and compares their output with a reference.

@@ -13,7 +13,7 @@ R1 := $(SOURCE)/examples/data/HCC1187C_R1_10K.fastq
 R2 := $(SOURCE)/examples/data/HCC1187C_R2_10K.fastq
 T1 := $(SOURCE)/examples/data/HCC1187C_R1_10K_TRIM.fastq
 T2 := $(SOURCE)/examples/data/HCC1187C_R2_10K_TRIM.fastq
-REF := $(WORK)/hg19.small.fa
+REF := $(WORK)/grch38.fa
 TINY := $(WORK)/tiny.fastq
 NORMALIZE := $(SOURCE)/tests/normalize.awk
 TRIM_SIGNATURES := $(SOURCE)/tests/trimmed-signatures.awk
@@ -23,7 +23,7 @@ IDX := $(BUILD)/src/mpiBWAIdx
 export LC_ALL := C
 
 $(WORK)/index.ok:
-	tar -xzf "$(SOURCE)/examples/data/hg19.small.tar.gz" -C "$(WORK)"
+	tar -xzf "$(SOURCE)/examples/data/grch38-three-chromosomes.tar.gz" -C "$(WORK)"
 	head -n 40 "$(R1)" > "$(TINY)"
 	timeout "$(MPIBWA_TEST_TIMEOUT)" "$(IDX)" "$(REF)" > "$(WORK)/index.log" 2>&1
 	touch "$@"
@@ -109,52 +109,52 @@ $(WORK)/$(1).ok: $(WORK)/bwa-$(5).norm
 endef
 $(eval $(call CASE,mpi-paired,$(MPIBWA),"$(R1)" "$(R2)",,paired,"$(WORK)/mpi-paired/output.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,mpi-xb,$(MPIBWA),"$(R1)" "$(R2)",-u,xb,"$(WORK)/mpi-xb/output.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
-$(eval $(call CASE,chr-xb,$(BYCHR),"$(R1)" "$(R2)",-u,xb,"$(WORK)/chr-xb/chr1.sam" "$(WORK)/chr-xb/unmapped.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
+$(eval $(call CASE,chr-xb,$(BYCHR),"$(R1)" "$(R2)",-u,xb,"$(WORK)/chr-xb/chr19.sam" "$(WORK)/chr-xb/chr20.sam" "$(WORK)/chr-xb/chr21.sam" "$(WORK)/chr-xb/unmapped.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,mpi-paired-bgzf,$(MPIBWA),"$(R1)" "$(R2)",-g,paired,"$(WORK)/mpi-paired-bgzf/output.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,mpi-trimmed,$(MPIBWA),"$(T1)" "$(T2)",-g,trimmed,"$(WORK)/mpi-trimmed/output.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
-$(eval $(call CASE,chr-paired,$(BYCHR),"$(R1)" "$(R2)",,paired,"$(WORK)/chr-paired/chr1.sam" "$(WORK)/chr-paired/unmapped.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
+$(eval $(call CASE,chr-paired,$(BYCHR),"$(R1)" "$(R2)",,paired,"$(WORK)/chr-paired/chr19.sam" "$(WORK)/chr-paired/chr20.sam" "$(WORK)/chr-paired/chr21.sam" "$(WORK)/chr-paired/unmapped.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,mpi-paired-2r4t,$(MPIBWA),"$(R1)" "$(R2)",,paired,"$(WORK)/mpi-paired-2r4t/output.sam",2,4))
-$(eval $(call CASE,chr-paired-2r4t,$(BYCHR),"$(R1)" "$(R2)",,paired,"$(WORK)/chr-paired-2r4t/chr1.sam" "$(WORK)/chr-paired-2r4t/unmapped.sam",2,4))
-$(eval $(call CASE,chr-paired-bgzf,$(BYCHR),"$(R1)" "$(R2)",-g,paired,"$(WORK)/chr-paired-bgzf/chr1.gz" "$(WORK)/chr-paired-bgzf/unmapped.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
-$(eval $(call CASE,chr-trimmed,$(BYCHR),"$(T1)" "$(T2)",-g,trimmed,"$(WORK)/chr-trimmed/chr1.gz" "$(WORK)/chr-trimmed/unmapped.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
-$(eval $(call CASE,chr-single-bgzf,$(BYCHR),"$(R1)",-g,single,"$(WORK)/chr-single-bgzf/chr1.gz" "$(WORK)/chr-single-bgzf/unmapped.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
-$(eval $(call CASE,chr-single-sam,$(BYCHR),"$(R1)",,single,"$(WORK)/chr-single-sam/chr1.sam" "$(WORK)/chr-single-sam/unmapped.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
+$(eval $(call CASE,chr-paired-2r4t,$(BYCHR),"$(R1)" "$(R2)",,paired,"$(WORK)/chr-paired-2r4t/chr19.sam" "$(WORK)/chr-paired-2r4t/chr20.sam" "$(WORK)/chr-paired-2r4t/chr21.sam" "$(WORK)/chr-paired-2r4t/unmapped.sam",2,4))
+$(eval $(call CASE,chr-paired-bgzf,$(BYCHR),"$(R1)" "$(R2)",-g,paired,"$(WORK)/chr-paired-bgzf/chr19.gz" "$(WORK)/chr-paired-bgzf/chr20.gz" "$(WORK)/chr-paired-bgzf/chr21.gz" "$(WORK)/chr-paired-bgzf/unmapped.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
+$(eval $(call CASE,chr-trimmed,$(BYCHR),"$(T1)" "$(T2)",-g,trimmed,"$(WORK)/chr-trimmed/chr19.gz" "$(WORK)/chr-trimmed/chr20.gz" "$(WORK)/chr-trimmed/chr21.gz" "$(WORK)/chr-trimmed/unmapped.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
+$(eval $(call CASE,chr-single-bgzf,$(BYCHR),"$(R1)",-g,single,"$(WORK)/chr-single-bgzf/chr19.gz" "$(WORK)/chr-single-bgzf/chr20.gz" "$(WORK)/chr-single-bgzf/chr21.gz" "$(WORK)/chr-single-bgzf/unmapped.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
+$(eval $(call CASE,chr-single-sam,$(BYCHR),"$(R1)",,single,"$(WORK)/chr-single-sam/chr19.sam" "$(WORK)/chr-single-sam/chr20.sam" "$(WORK)/chr-single-sam/chr21.sam" "$(WORK)/chr-single-sam/unmapped.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,mpi-single-sam,$(MPIBWA),"$(R1)",,single,"$(WORK)/mpi-single-sam/output.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,mpi-single-bgzf,$(MPIBWA),"$(R1)",-g,single,"$(WORK)/mpi-single-bgzf/output.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 # Force several chunks so multiple ranks access the shared index concurrently.
 $(eval $(call CASE,mpi-shared-multichunk,$(MPIBWA),"$(R1)",-z shared -K 50000,core-multichunk,"$(WORK)/mpi-shared-multichunk/output.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
-$(eval $(call CASE,chr-shared-multichunk,$(BYCHR),"$(R1)",-z shared -K 50000,core-multichunk,"$(WORK)/chr-shared-multichunk/chr1.sam" "$(WORK)/chr-shared-multichunk/unmapped.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
+$(eval $(call CASE,chr-shared-multichunk,$(BYCHR),"$(R1)",-z shared -K 50000,core-multichunk,"$(WORK)/chr-shared-multichunk/chr19.sam" "$(WORK)/chr-shared-multichunk/chr20.sam" "$(WORK)/chr-shared-multichunk/chr21.sam" "$(WORK)/chr-shared-multichunk/unmapped.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,mpi-shared-paired,$(MPIBWA),"$(R1)" "$(R2)",-z shared -K 50000,core-paired-multichunk,"$(WORK)/mpi-shared-paired/output.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
-$(eval $(call CASE,chr-shared-paired,$(BYCHR),"$(R1)" "$(R2)",-z shared -K 50000,core-paired-multichunk,"$(WORK)/chr-shared-paired/chr1.sam" "$(WORK)/chr-shared-paired/unmapped.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
+$(eval $(call CASE,chr-shared-paired,$(BYCHR),"$(R1)" "$(R2)",-z shared -K 50000,core-paired-multichunk,"$(WORK)/chr-shared-paired/chr19.sam" "$(WORK)/chr-shared-paired/chr20.sam" "$(WORK)/chr-shared-paired/chr21.sam" "$(WORK)/chr-shared-paired/unmapped.sam",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call TRIM_SHARED_CASE,mpi-shared-trimmed,$(MPIBWA),"$(WORK)/mpi-shared-trimmed/output.sam"))
-$(eval $(call TRIM_SHARED_CASE,chr-shared-trimmed,$(BYCHR),"$(WORK)/chr-shared-trimmed/chr1.sam" "$(WORK)/chr-shared-trimmed/unmapped.sam"))
+$(eval $(call TRIM_SHARED_CASE,chr-shared-trimmed,$(BYCHR),"$(WORK)/chr-shared-trimmed/chr19.sam" "$(WORK)/chr-shared-trimmed/chr20.sam" "$(WORK)/chr-shared-trimmed/chr21.sam" "$(WORK)/chr-shared-trimmed/unmapped.sam"))
 $(eval $(call CASE,mpi-tiny,$(MPIBWA),"$(TINY)",-g,tiny,"$(WORK)/mpi-tiny/output.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
-$(eval $(call CASE,chr-tiny,$(BYCHR),"$(TINY)",-g,tiny,"$(WORK)/chr-tiny/chr1.gz" "$(WORK)/chr-tiny/unmapped.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
+$(eval $(call CASE,chr-tiny,$(BYCHR),"$(TINY)",-g,tiny,"$(WORK)/chr-tiny/chr19.gz" "$(WORK)/chr-tiny/chr20.gz" "$(WORK)/chr-tiny/chr21.gz" "$(WORK)/chr-tiny/unmapped.gz",$(MPIBWA_TEST_RANKS),$(MPIBWA_TEST_THREADS)))
 $(eval $(call CASE,mpi-tiny-boundary,$(MPIBWA),"$(TINY)",-K 500 -z shared,tiny-boundary,"$(WORK)/mpi-tiny-boundary/output.sam",2,2))
-$(eval $(call CASE,chr-tiny-boundary,$(BYCHR),"$(TINY)",-K 500 -z shared,tiny-boundary,"$(WORK)/chr-tiny-boundary/chr1.sam" "$(WORK)/chr-tiny-boundary/unmapped.sam",2,2))
+$(eval $(call CASE,chr-tiny-boundary,$(BYCHR),"$(TINY)",-K 500 -z shared,tiny-boundary,"$(WORK)/chr-tiny-boundary/chr19.sam" "$(WORK)/chr-tiny-boundary/chr20.sam" "$(WORK)/chr-tiny-boundary/chr21.sam" "$(WORK)/chr-tiny-boundary/unmapped.sam",2,2))
 $(eval $(call CASE,stress-mpi,$(MPIBWA),"$(TINY)",-g,tiny,"$(WORK)/stress-mpi/output.gz",1,16))
-$(eval $(call CASE,stress-chr,$(BYCHR),"$(TINY)",-g,tiny,"$(WORK)/stress-chr/chr1.gz" "$(WORK)/stress-chr/unmapped.gz",1,16))
+$(eval $(call CASE,stress-chr,$(BYCHR),"$(TINY)",-g,tiny,"$(WORK)/stress-chr/chr19.gz" "$(WORK)/stress-chr/chr20.gz" "$(WORK)/stress-chr/chr21.gz" "$(WORK)/stress-chr/unmapped.gz",1,16))
 
 # BWA does not have -f. Check fixmate output across rank counts and ensure
 # that both runs have the expected total number of alignment records.
 $(WORK)/fixmate-one.norm: $(WORK)/bwa-paired.norm
 	mkdir -p "$(WORK)/fixmate-one"
 	timeout "$(MPIBWA_TEST_TIMEOUT)" "$(MPIEXEC)" -n 1 "$(BYCHR)" mem -t "$(MPIBWA_TEST_THREADS)" -f -o "$(WORK)/fixmate-one/output" "$(REF)" "$(R1)" "$(R2)" > "$(WORK)/fixmate-one.log" 2>&1
-	cat "$(WORK)/fixmate-one/chr1.sam" "$(WORK)/fixmate-one/unmapped.sam" | awk -f "$(NORMALIZE)" | sort > "$@"
+	cat "$(WORK)/fixmate-one/chr19.sam" "$(WORK)/fixmate-one/chr20.sam" "$(WORK)/fixmate-one/chr21.sam" "$(WORK)/fixmate-one/unmapped.sam" | awk -f "$(NORMALIZE)" | sort > "$@"
 	test "$$(wc -l < "$@")" -eq "$$(wc -l < "$(WORK)/bwa-paired.norm")"
 
 $(WORK)/fixmate-multi.ok: $(WORK)/fixmate-one.norm
 	mkdir -p "$(WORK)/fixmate-multi"
 	timeout "$(MPIBWA_TEST_TIMEOUT)" "$(MPIEXEC)" -n "$(MPIBWA_TEST_RANKS)" "$(BYCHR)" mem -t "$(MPIBWA_TEST_THREADS)" -f -o "$(WORK)/fixmate-multi/output" "$(REF)" "$(R1)" "$(R2)" > "$(WORK)/fixmate-multi.log" 2>&1
-	cat "$(WORK)/fixmate-multi/chr1.sam" "$(WORK)/fixmate-multi/unmapped.sam" | awk -f "$(NORMALIZE)" | sort > "$(WORK)/fixmate-multi.norm"
+	cat "$(WORK)/fixmate-multi/chr19.sam" "$(WORK)/fixmate-multi/chr20.sam" "$(WORK)/fixmate-multi/chr21.sam" "$(WORK)/fixmate-multi/unmapped.sam" | awk -f "$(NORMALIZE)" | sort > "$(WORK)/fixmate-multi.norm"
 	cmp "$(WORK)/fixmate-one.norm" "$(WORK)/fixmate-multi.norm"
-	awk -F '\t' '!/^@/ { n=0; for (i=12; i<=NF; i++) if ($$i ~ /^MQ:/) n++; if (n>1) exit 1 }' "$(WORK)/fixmate-multi/chr1.sam" "$(WORK)/fixmate-multi/unmapped.sam"
+	awk -F '\t' '!/^@/ { n=0; for (i=12; i<=NF; i++) if ($$i ~ /^MQ:/) n++; if (n>1) exit 1 }' "$(WORK)/fixmate-multi/chr19.sam" "$(WORK)/fixmate-multi/chr20.sam" "$(WORK)/fixmate-multi/chr21.sam" "$(WORK)/fixmate-multi/unmapped.sam"
 	@echo "PASS fixmate rank consistency"
 	touch "$@"
 
 $(WORK)/alt-overlong.ok: $(WORK)/index.ok
 	mkdir -p "$(WORK)/alt-overlong"
-	for ext in ann amb bwt pac sa; do cp "$(REF).$$ext" "$(WORK)/alt-overlong/ref.$$ext"; done
+	for ext in ann amb bwt pac sa; do ln -s "$(REF).$$ext" "$(WORK)/alt-overlong/ref.$$ext"; done
 	awk 'BEGIN { for (i=0; i<1100; i++) printf "A"; print "" }' > "$(WORK)/alt-overlong/ref.alt"
 	if timeout "$(MPIBWA_TEST_TIMEOUT)" "$(IDX)" "$(WORK)/alt-overlong/ref" > "$(WORK)/alt-overlong.log" 2>&1; then echo "Expected an error for the overlong ALT name"; exit 1; fi
 	grep -q 'sequence name longer than' "$(WORK)/alt-overlong.log"
